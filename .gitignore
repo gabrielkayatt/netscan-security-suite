@@ -1,0 +1,10 @@
+# Dados e histórico locais gerados em tempo de execução
+security-history.db
+security-history.db-wal
+security-history.db-shm
+security-history.db-journal
+devices-names.json
+network-history.json
+oui-cache.json
+*.pcap
+*.pcapng

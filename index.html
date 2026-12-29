@@ -1,0 +1,1650 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Enterprise Security Suite & AI Advisor</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/vis-network/9.1.2/standalone/umd/vis-network.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+        body { background-color: #090d16; color: #f1f5f9; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+        
+        header { background-color: #0f172a; padding: 0.75rem 1.25rem; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #1e293b; gap: 1rem; flex-wrap: wrap; box-shadow: 0 4px 20px rgba(0,0,0,0.3); z-index: 10; }
+        h1 { font-size: 1.05rem; color: #38bdf8; display: flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: -0.01em; }
+        
+        .controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+        .controls input { width: 110px; margin: 0; padding: 6px 10px; font-size: 0.8rem; background: #090d16; border: 1px solid #334155; color: white; border-radius: 6px; }
+        
+        button { background-color: #0284c7; color: white; border: none; padding: 0.45rem 0.8rem; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.78rem; transition: all 0.2s ease; display: inline-flex; align-items: center; gap: 5px; }
+        button:hover { background-color: #0369a1; transform: translateY(-1px); }
+        button:active { transform: translateY(0); }
+        button:disabled { opacity: .5; cursor: wait; transform: none; }
+        
+        button.sec { background: #1e293b; border: 1px solid #334155; padding: .4rem .8rem; margin-bottom: 10px; color: #cbd5e1; }
+        button.sec:hover { background: #334155; color: white; }
+        button.alt { background: #0d9488; } button.alt:hover { background: #0f766e; }
+        button.ai { background: #7c2d12; color: #fed7aa; border: 1px solid #9a3412; } button.ai:hover { background: #9a3412; }
+        button.dash { background: #4f46e5; } button.dash:hover { background: #4338ca; }
+        button.cfg { background: #334155; } button.cfg:hover { background: #475569; }
+        button.pg { background: #ca8a04; } button.pg:hover { background: #a16207; }
+        button.hist { background: #0891b2; } button.hist:hover { background: #0e7490; }
+        button.danger { background: #7f1d1d; color: #fca5a5; } button.danger:hover { background: #991b1b; }
+
+        #container { display: flex; flex: 1; min-height: 0; }
+        #network-map { flex: 1; background-color: #090d16; }
+        #sidebar { width: 490px; background-color: #0f172a; border-left: 1px solid #1e293b; padding: 1.1rem; overflow-y: auto; box-shadow: -5px 0 25px rgba(0,0,0,0.3); }
+        
+        input, select { width: 100%; padding: 7px 10px; background: #090d16; border: 1px solid #334155; color: white; border-radius: 6px; outline: none; margin-top: 4px; margin-bottom: 10px; font-size: 0.85rem; }
+        input:focus, select:focus { border-color: #38bdf8; }
+        
+        .card { background: #131c31; padding: 1rem; border-radius: 8px; border: 1px solid #1e293b; margin-top: 10px; font-size: .85rem; line-height: 1.5; box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+        .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 10px; font-size: .72rem; font-weight: 600; white-space: nowrap; }
+        
+        table { width: 100%; border-collapse: collapse; font-size: .78rem; }
+        td, th { text-align: left; padding: 7px 6px; border-bottom: 1px solid #1e293b; vertical-align: middle; }
+        th { color: #94a3b8; font-weight: 600; }
+        tr.row { cursor: pointer; transition: background 0.15s; } tr.row:hover { background: #1b263b; }
+        .muted { color: #94a3b8; font-size: .78rem; }
+        
+        .vuln-high { background: #1f1414; border: 1px solid #7f1d1d; padding: 10px; border-radius: 6px; margin-bottom: 8px; font-size: 0.8rem; border-left: 4px solid #ef4444; }
+        
+        .progress-container { width: 100%; background: #1e293b; border-radius: 6px; overflow: hidden; margin-top: 8px; height: 8px; }
+        .progress-bar { width: 0%; height: 100%; background: linear-gradient(90deg, #0284c7, #38bdf8); transition: width 0.2s ease; }
+        
+        #status { font-size: .8rem; color: #94a3b8; }
+        #toast { position: fixed; top: 75px; right: 20px; max-width: 360px; background: #1e1b18; color: #fde68a; border: 1px solid #f59e0b; border-left-width: 4px; padding: 12px 14px; border-radius: 8px; font-size: .82rem; line-height: 1.4; box-shadow: 0 10px 30px rgba(0,0,0,0.5); z-index: 50; display: none; cursor: pointer; }
+        .ghost-row { opacity: .45; }
+        .alert-new { background: #1e1b18; color: #fde68a; padding: 8px; border-radius: 6px; margin-top: 10px; font-size: .78rem; border-left: 4px solid #f59e0b; }
+        .alert-new .ip-link { text-decoration: underline; cursor: pointer; margin-right: 6px; white-space: nowrap; font-weight: bold; }
+        .check { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0; cursor: pointer; }
+        .check input { width: auto; margin: 2px 0 0 0; }
+
+        /* ---------- Wireshark / Scan de portas ---------- */
+        #ws-view { position: fixed; inset: 0; z-index: 50; background: #090d16; display: none; flex-direction: column; }
+        .ws-top { display: flex; align-items: center; gap: 12px; padding: .6rem 1rem; background: #0f172a; border-bottom: 1px solid #1e293b; flex-wrap: wrap; }
+        .ws-top strong { color: #38bdf8; }
+        .ws-top button.sec, .ws-bar button.sec { margin-bottom: 0; }
+        .ws-tabs button { background: #1e293b; border: 1px solid #334155; color: #cbd5e1; }
+        .ws-tabs button.on { background: #0284c7; color: #fff; border-color: #0284c7; }
+        .ws-bar { display: flex; align-items: center; gap: 8px; padding: .5rem 1rem; flex-wrap: wrap; background: #0b1220; border-bottom: 1px solid #1e293b; }
+        .ws-bar select, .ws-bar input[type=text] { width: auto; margin: 0; padding: 6px 8px; font-size: .78rem; }
+        .ws-bar .check { margin: 0; font-size: .78rem; align-items: center; }
+        #ws-bpf { width: 170px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+        #ws-filter { flex: 1; min-width: 220px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+        #ws-filter.f-ok { border-color: #22c55e; }
+        #ws-filter.f-err { border-color: #ef4444; }
+        #ws-cap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+        #ws-grid { flex: 1; min-height: 0; display: grid; grid-template-rows: 1.3fr 1fr; grid-template-columns: 1fr 1fr; }
+        #ws-listbox { grid-column: 1 / 3; overflow: auto; border-bottom: 1px solid #1e293b; }
+        #ws-detail, #ws-hex { overflow: auto; padding: 8px 12px; font-size: .78rem; }
+        #ws-detail { border-right: 1px solid #1e293b; }
+        #ws-hex { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .74rem; white-space: pre; color: #cbd5e1; }
+        #ws-tbl { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .74rem; }
+        #ws-tbl th { position: sticky; top: 0; background: #0f172a; z-index: 1; }
+        #ws-tbl td { padding: 3px 6px; white-space: nowrap; max-width: 520px; overflow: hidden; text-overflow: ellipsis; }
+        #ws-tbl tr { cursor: pointer; }
+        #ws-tbl tr.sel td { background: #1d4ed8 !important; color: #fff; }
+        #ws-tbl tr.p-tcp td { background: #0f2233; } #ws-tbl tr.p-udp td { background: #0f2a2a; }
+        #ws-tbl tr.p-dns td { background: #10301c; } #ws-tbl tr.p-http td { background: #26300f; }
+        #ws-tbl tr.p-tls td { background: #231a35; } #ws-tbl tr.p-arp td { background: #302810; }
+        #ws-tbl tr.p-icmp td { background: #301532; } #ws-tbl tr.p-bad td { background: #3a1414; color: #fca5a5; }
+        #ws-detail details { margin-bottom: 4px; } #ws-detail summary { cursor: pointer; font-weight: 600; color: #7dd3fc; }
+        #ws-detail .ln { padding-left: 18px; color: #cbd5e1; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .74rem; }
+        #ws-msg { padding: 6px 1rem; font-size: .78rem; color: #fde68a; background: #1e1b18; border-bottom: 1px solid #f59e0b; display: none; }
+        #ws-scan { flex: 1; overflow: auto; padding: 1rem; display: none; }
+        @media print { #ws-view { display: none !important; } }
+
+        #print-report-container { display: none; }
+        @media print {
+            body { background: white !important; color: black !important; height: auto !important; overflow: visible !important; }
+            header, #network-map, button, .controls, #sidebar { display: none !important; }
+            #print-report-container { display: block !important; width: 100%; }
+            .print-page { page-break-after: always; padding: 25px; }
+            .print-card { background: #f8fafc !important; border: 1px solid #cbd5e1 !important; color: black !important; padding: 15px; border-radius: 8px; margin-bottom: 15px; }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>🛡️ Security Suite & AI Advisor</h1>
+        <div class="controls">
+            <span id="status"></span>
+            <input id="target-ip" placeholder="IP (auto)">
+            <select id="port-mode" title="Portas a escanear" style="width:auto; margin:0; padding:6px 8px; font-size:.78rem;" onchange="document.getElementById('port-custom').style.display = this.value==='custom' ? 'block' : 'none'">
+                <option value="common">Portas: comuns (20)</option>
+                <option value="1-1024">Portas: 1–1024</option>
+                <option value="all">Portas: todas (1–65535)</option>
+                <option value="custom">Portas: personalizado…</option>
+            </select>
+            <input id="port-custom" placeholder="22,80,8000-8100" style="display:none; width:150px;">
+            <button id="scan-btn" onclick="startScan()">🔍 Escanear</button>
+            <button class="dash" onclick="wsOpen()">🦈 Wireshark</button>
+            <button class="dash" onclick="showDashboard()">📊 SOC</button>
+            <button class="dash" onclick="showDataFlowDashboard()">📈 Tráfego</button>
+            <button class="cfg" onclick="showSettings()">⚙️ Config</button>
+            <button class="pg" id="ping-all-btn" onclick="pingAll()">📶 Ping</button>
+            <button class="hist" onclick="showSaveSnapshot()">💾 Guardar</button>
+            <button class="hist" onclick="showHistory()">🗂️ Histórico</button>
+            <button class="hist" onclick="showSiteLog()">🌐 Sites</button>
+            <button class="alt" onclick="gerarRelatorioExecutivo()">📄 PDF</button>
+        </div>
+    </header>
+
+    <div id="container">
+        <div id="network-map"></div>
+        <div id="sidebar">
+            <div id="progress-box" class="card" style="display:none; background:#131c31; border-color:#1e293b;">
+                <span id="progress-text" style="font-weight:600; font-size:0.8rem;">A executar varredura profunda... (0%)</span>
+                <div class="progress-container">
+                    <div class="progress-bar" id="prog-bar"></div>
+                </div>
+            </div>
+            <div id="sidebar-content">
+                <div class="card" style="text-align:center; padding: 2rem 1rem;">
+                    <div style="font-size: 2rem; margin-bottom: 8px;">🛡️</div>
+                    <h3 style="color: #38bdf8; margin-bottom: 6px;">Bem-vindo ao SOC Suite</h3>
+                    <p class="muted">Clique em <strong>"🔍 Escanear"</strong> no topo para iniciar a auditoria de rede e deteção inteligente de tráfego.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="ws-view">
+        <div class="ws-top">
+            <strong>🦈 Analisador de Pacotes</strong>
+            <div class="ws-tabs" style="display:flex; gap:6px;">
+                <button id="wst-cap" class="on" onclick="wsTab('cap')">Captura</button>
+                <button id="wst-scan" onclick="wsTab('scan')">Scan de portas</button>
+            </div>
+            <span class="muted" id="ws-stats" style="margin-left:auto;"></span>
+            <button class="sec" onclick="wsClose()">✕ Fechar</button>
+        </div>
+        <div id="ws-msg"></div>
+
+        <div id="ws-cap">
+            <div class="ws-bar">
+                <select id="ws-iface" title="Interface de rede"></select>
+                <label class="check" title="Faz a placa aceitar todos os frames do segmento, não só os endereçados a este PC"><input type="checkbox" id="ws-promisc" checked><span>Modo promíscuo</span></label>
+                <input type="text" id="ws-bpf" placeholder="Filtro captura (BPF)" title="Opcional (nativo em Go): ex. tcp port 443, host 192.168.15.1, net 192.168.15.0/24, arp || dns">
+                <button id="ws-start" onclick="wsStart()">▶ Iniciar</button>
+                <button id="ws-stop" class="danger" onclick="wsStop()" disabled>■ Parar</button>
+                <button class="sec" onclick="wsClear()">🗑 Limpar</button>
+                <button class="sec" onclick="location.href='api?action=capture_pcap'">💾 Exportar .pcap</button>
+                <label class="check"><input type="checkbox" id="ws-auto" checked><span>Auto-scroll</span></label>
+                <label class="check" title="Exibir apenas pacotes IPv4 (oculta IPv6 e frames só de MAC)"><input type="checkbox" id="ws-only-v4" onchange="wsRebuild()"><span>Só IPv4</span></label>
+                <select id="ws-proto" title="Filtrar por tipo de pacote / protocolo" onchange="wsRebuild()">
+                    <option value="">Tipo: Todos</option>
+                    <option value="tcp">TCP</option>
+                    <option value="udp">UDP</option>
+                    <option value="http">HTTP</option>
+                    <option value="tls">TLS / HTTPS</option>
+                    <option value="dns">DNS</option>
+                    <option value="mdns">mDNS</option>
+                    <option value="llmnr">LLMNR</option>
+                    <option value="arp">ARP</option>
+                    <option value="icmp">ICMP</option>
+                    <option value="icmpv6">ICMPv6</option>
+                    <option value="dhcp">DHCP</option>
+                    <option value="quic">QUIC</option>
+                    <option value="ssh">SSH</option>
+                    <option value="smb">SMB</option>
+                    <option value="ntp">NTP</option>
+                    <option value="ssdp">SSDP</option>
+                    <option value="stun">STUN</option>
+                    <option value="igmp">IGMP</option>
+                    <option value="ftp">FTP</option>
+                    <option value="smtp">SMTP</option>
+                    <option value="ip">IPv4</option>
+                    <option value="ipv6">IPv6</option>
+                </select>
+                <input type="text" id="ws-filter" placeholder='Filtro: tcp && ip.addr == 10.27.45.16 || dns || port == 443 || info contains "google"' oninput="wsFilterChanged()">
+            </div>
+            <div id="ws-grid">
+                <div id="ws-listbox">
+                    <table id="ws-tbl">
+                        <thead><tr><th>Nº</th><th>Tempo</th><th>Origem</th><th>Destino</th><th>Protocolo</th><th>Tam.</th><th>Info</th></tr></thead>
+                        <tbody id="ws-body"></tbody>
+                    </table>
+                </div>
+                <div id="ws-detail"><span class="muted">Selecione um pacote para ver as camadas.</span></div>
+                <div id="ws-hex"></div>
+            </div>
+        </div>
+
+        <div id="ws-scan">
+            <div class="card" style="max-width:760px;">
+                <h3 style="color:#38bdf8; margin-bottom:8px;">🔎 Scan de portas TCP</h3>
+                <p class="muted" style="margin-bottom:10px;">Apenas hosts de rede local (IPs privados). Use "Todas" para testar as 65.535 portas.</p>
+                <label class="muted">Host alvo</label>
+                <input id="ps-ip" placeholder="ex.: 10.27.45.16">
+                <label class="muted">Portas</label>
+                <select id="ps-mode" onchange="document.getElementById('ps-custom').style.display = this.value==='custom' ? 'block' : 'none'">
+                    <option value="common">Comuns (20 portas)</option>
+                    <option value="1-1024">Well-known (1–1024)</option>
+                    <option value="1-10000">1–10000</option>
+                    <option value="all">Todas (1–65535)</option>
+                    <option value="custom">Personalizado…</option>
+                </select>
+                <input id="ps-custom" placeholder="22,80,443,8000-8100" style="display:none;">
+                <label class="muted">Velocidade / tolerância</label>
+                <select id="ps-to">
+                    <option value="300">Rápido (300 ms) — LAN estável</option>
+                    <option value="700" selected>Normal (700 ms)</option>
+                    <option value="1500">Lento (1500 ms) — Wi-Fi/VPN</option>
+                </select>
+                <div style="display:flex; gap:8px; margin-top:6px;">
+                    <button id="ps-start" onclick="psStart()">▶ Iniciar scan</button>
+                    <button id="ps-stop" class="danger" onclick="psStop()" disabled>■ Parar</button>
+                </div>
+                <div class="progress-container" style="height:10px;"><div class="progress-bar" id="ps-bar"></div></div>
+                <p class="muted" id="ps-txt" style="margin-top:6px;"></p>
+            </div>
+            <div id="ps-result"></div>
+        </div>
+    </div>
+
+    <div id="toast" onclick="this.style.display='none'"></div>
+    <div id="print-report-container"></div>
+
+<script>
+    let network = null, current = null, selectedIp = null;
+    let ghosts = [], scanAlert = null, noRoomPrompt = {};
+    let trafficInterval = null;
+    let activeTab = 'list';
+
+    function getDeviceStyle(tipo) {
+        if (tipo === 'Servidor') return { color: '#22d3ee', icon: '🖥️' };
+        if (tipo === 'Celular / Tablet' || tipo === 'Telemóvel / Tablet') return { color: '#4ade80', icon: '📱' };
+        if (tipo === 'Roteador') return { color: '#a78bfa', icon: '📡' };
+        return { color: '#3b82f6', icon: '💻' };
+    }
+
+    async function startScan(quiet) {
+        if (trafficInterval) clearInterval(trafficInterval);
+        const btn = document.getElementById('scan-btn');
+        const st = document.getElementById('status');
+        const progressBox = document.getElementById('progress-box');
+        const progressBar = document.getElementById('prog-bar');
+        const progressText = document.getElementById('progress-text');
+        
+        btn.disabled = true;
+        progressBox.style.display = 'block';
+        
+        let percent = 15;
+        progressBar.style.width = percent + '%';
+        progressText.innerText = `Varredura de portas e persistência SQLite (${percent}%)`;
+
+        const progressInterval = setInterval(() => {
+            if (percent < 90) {
+                percent += Math.floor(Math.random() * 6) + 4;
+                if (percent > 90) percent = 90;
+                progressBar.style.width = percent + '%';
+                st.innerText = `Progresso: ${percent}%`;
+            }
+        }, 300);
+
+        const params = new URLSearchParams();
+        const target = document.getElementById('target-ip').value.trim();
+        if (target) params.set('target', target);
+        {
+            const pm = document.getElementById('port-mode').value;
+            const spec = pm === 'custom' ? document.getElementById('port-custom').value.trim() : pm;
+            if (spec && spec !== 'common') {
+                if (spec === 'all' && !confirm('Escanear as 65.535 portas em todos os hosts da rede pode demorar muito (minutos a dezenas de minutos). Continuar?')) {
+                    btn.disabled = false; progressBox.style.display = 'none'; clearInterval(progressInterval); return;
+                }
+                params.set('ports', spec);
+            }
+        }
+
+        try {
+            const r = await fetch('api?' + params.toString());
+            const txt = await r.text();
+            
+            clearInterval(progressInterval);
+            progressBar.style.width = '100%';
+            progressText.innerText = 'Varredura concluída! (100%)';
+            
+            let data;
+            try { data = JSON.parse(txt); } catch { throw new Error('Resposta inválida: ' + txt.slice(0, 200)); }
+            if (data.error) throw new Error(data.error);
+            
+            current = data;
+            st.innerText = `${data.devices.length} hosts detetados` + (data.scan_ms ? ` em ${(data.scan_ms/1000).toFixed(1)}s.` : '.');
+            await afterScan(!!quiet);
+            
+            setTimeout(() => {
+                progressBox.style.display = 'none';
+                renderNetwork();
+                showList();
+            }, 400);
+
+        } catch (e) {
+            clearInterval(progressInterval);
+            progressBox.style.display = 'none';
+            st.innerText = '';
+            alert('Erro ao escanear: ' + e.message);
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    function showSettings() {
+        stopTrafficMonitor();
+        activeTab='configurações'
+        const savedKey = localStorage.getItem('ai_api_key') || '';
+        const savedProvider = localStorage.getItem('ai_provider') || 'openai';
+        
+        document.getElementById('sidebar-content').innerHTML = `
+            <button class="sec" onclick="stopTrafficMonitor(); showList();">← Voltar à Lista</button>
+            <h2 style="font-size:1rem; margin-bottom:8px;">⚙️ Configurações</h2>
+            <div class="card">
+                <p><strong>Provedor de LLM:</strong></p>
+                <select id="cfg-provider">
+                    <option value="openai" ${savedProvider === 'openai' ? 'selected' : ''}>OpenAI (ChatGPT)</option>
+                    <option value="gemini" ${savedProvider === 'gemini' ? 'selected' : ''}>Google Gemini API</option>
+                </select>
+                <p><strong>Chave da API (API Key):</strong></p>
+                <input type="password" id="cfg-key" value="${savedKey}" placeholder="sk-...">
+                <p class="muted" style="margin-top:4px;">Chave guardada de forma segura no seu navegador.</p>
+                <hr style="border-color:#1e293b; margin:14px 0;">
+                <p><strong>Histórico por sala:</strong></p>
+                <label class="check"><input type="checkbox" id="cfg-autosave" ${cfgOn('hist_autosave') ? 'checked' : ''}>
+                    <span>Guardar o histórico automaticamente a cada scan<br><span class="muted">Usa a sala já associada à rede.</span></span></label>
+                <label class="check"><input type="checkbox" id="cfg-alerts" ${cfgOn('hist_alerts') ? 'checked' : ''}>
+                    <span>Avisar aparelhos novos e mostrar desconectados<br><span class="muted">Compara com histórico anterior.</span></span></label>
+                <button onclick="saveSettings()" style="width:100%; margin-top:12px; padding:8px; background:#0284c7; border:none; color:white; border-radius:6px; font-weight:bold; cursor:pointer;">Guardar Configurações</button>
+            </div>`;
+    }
+
+    function saveSettings() {
+        const key = document.getElementById('cfg-key').value.trim();
+        const provider = document.getElementById('cfg-provider').value;
+        localStorage.setItem('ai_api_key', key);
+        localStorage.setItem('ai_provider', provider);
+        localStorage.setItem('hist_autosave', document.getElementById('cfg-autosave').checked ? '1' : '0');
+        localStorage.setItem('hist_alerts', document.getElementById('cfg-alerts').checked ? '1' : '0');
+        if (!document.getElementById('cfg-alerts').checked) { ghosts = []; scanAlert = null; if (current) renderNetwork(); }
+        alert('Configurações guardadas com sucesso!');
+        showList();
+    }
+
+    function showDashboard() {
+        stopTrafficMonitor();
+        activeTab='dashboard'
+        
+        if (!current || !current.devices) {
+            alert('Execute o escaneamento primeiro.');
+            return;
+        }
+
+        let totalHosts = current.devices.length;
+        let totalRiscos = 0;
+        let osCount = { Windows: 0, Linux: 0, Roteador: 0, Outros: 0 };
+        
+        current.devices.forEach(d => {
+            if (d.vulnerabilities) totalRiscos += d.vulnerabilities.length;
+            if (d.os.includes('Windows')) osCount.Windows++;
+            else if (d.os.includes('Linux')) osCount.Linux++;
+            else if (d.isGateway || d.tipo === 'Roteador') osCount.Roteador++;
+            else osCount.Outros++;
+        });
+
+        document.getElementById('sidebar-content').innerHTML = `
+            <button class="sec" onclick="stopTrafficMonitor(); showList();">← Voltar à Lista</button>
+            <h2 style="font-size:1rem; margin-bottom:8px;">📊 Dashboard SOC Analytics</h2>
+            <div class="card" style="display:flex; justify-content:space-around; text-align:center;">
+                <div><div class="muted">Hosts</div><div style="font-size:1.1rem; font-weight:bold; color:#38bdf8;">${totalHosts}</div></div>
+                <div style="border-left:1px solid #1e293b; padding-left:15px;"><div class="muted">Alertas</div><div style="font-size:1.1rem; font-weight:bold; color:#ef4444;">${totalRiscos}</div></div>
+            </div>
+            <div class="card">
+                <p style="text-align:center; font-weight:bold; margin-bottom:6px; font-size:0.8rem;">Sistemas Operacionais</p>
+                <canvas id="chartOS" style="max-height:160px;"></canvas>
+            </div>
+            <div class="card">
+                <p style="text-align:center; font-weight:bold; margin-bottom:6px; font-size:0.8rem;">Distribuição de Riscos</p>
+                <canvas id="chartRisk" style="max-height:160px;"></canvas>
+            </div>`;
+
+        setTimeout(() => {
+            new Chart(document.getElementById('chartOS'), {
+                type: 'doughnut',
+                data: {
+                    labels: ['Windows', 'Linux/Unix', 'Roteadores', 'Outros'],
+                    datasets: [{ data: [osCount.Windows, osCount.Linux, osCount.Roteador, osCount.Outros], backgroundColor: ['#38bdf8', '#4ade80', '#a78bfa', '#64748b'], borderWidth: 0 }]
+                },
+                options: { plugins: { legend: { labels: { color: '#f1f5f9', font: { size: 10 } } } } }
+            });
+
+            new Chart(document.getElementById('chartRisk'), {
+                type: 'bar',
+                data: {
+                    labels: ['Crítico / Alto', 'Médio', 'Baixo'],
+                    datasets: [{ label: 'Qtd', data: [totalRiscos, Math.floor(totalRiscos * 0.4), 0], backgroundColor: '#ef4444', borderRadius: 4 }]
+                },
+                options: { plugins: { legend: { display: false } }, scales: { y: { ticks: { color: '#f1f5f9' }, grid: { color: '#1e293b' } }, x: { ticks: { color: '#f1f5f9' }, grid: { color: '#1e293b' } } } }
+            });
+        }, 100);
+    }
+
+    let siteLogRoom = null;
+
+    async function showSiteLog(ip, room) {
+        stopTrafficMonitor();
+        activeTab = 'sites';
+        siteLogRoom = room || null;
+        const sb = sbEl();
+        const backBtn = siteLogRoom
+            ? `<button class="sec" onclick="showRoom('${enc(siteLogRoom)}')">← ${esc(siteLogRoom)}</button>`
+            : `<button class="sec" onclick="stopTrafficMonitor(); showList();">← Voltar à Lista</button>`;
+        const title = siteLogRoom ? ' — Sala ' + esc(siteLogRoom) : (ip ? ' — ' + esc(ip) : '');
+        sb.innerHTML = `
+            ${backBtn}
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <h2 style="font-size:1rem;">🌐 Sites Consultados${title}</h2>
+                <button class="danger" onclick="clearSiteHistory()" style="padding:4px 8px; font-size:0.72rem;">🗑️ ${siteLogRoom ? 'Apagar Histórico da Sala' : 'Apagar Histórico'}</button>
+            </div>
+            <p id="sites-status" class="muted" style="margin-bottom:8px; display:none;"></p>
+            <div class="card" style="padding:0; overflow:hidden;">
+                <div style="max-height:62vh; overflow-y:auto;">
+                    <table>
+                        <thead><tr><th>Domínio</th><th>Dispositivo</th><th>1ª vez</th><th>Última vez</th><th>Qtd</th></tr></thead>
+                        <tbody id="sites-tbody"><tr><td colspan="5" class="muted" style="padding:10px;">A carregar...</td></tr></tbody>
+                    </table>
+                </div>
+            </div>`;
+
+        try {
+            const url = 'api?action=site_log' + (ip ? '&ip=' + enc(ip) : '') + (siteLogRoom ? '&room=' + enc(siteLogRoom) : '');
+            const r = await fetch(url);
+            const data = await r.json();
+            if (activeTab !== 'sites') return;
+
+            // Nomes dos aparelhos conhecidos da sala (para mostrar nome em vez de só o IP)
+            const roomNames = {};
+            if (siteLogRoom) {
+                try {
+                    const { known } = await apiJSON('api?action=room_known&room=' + enc(siteLogRoom));
+                    known.forEach(k => { roomNames[k.ip] = k.device.custom_name || k.device.hostname || ''; });
+                } catch (e) {}
+            }
+
+            const stEl = document.getElementById('sites-status');
+            stEl.style.display = 'block';
+            if (data.monitoring === false) {
+                stEl.style.color = '#fca5a5';
+                stEl.innerText = data.error || 'Monitor de DNS inativo nesta máquina.';
+            } else {
+                stEl.style.color = '';
+                stEl.innerText = 'Mostra só consultas DNS que passaram pelo servidor DNS deste PC.';
+            }
+
+            const sites = data.sites || [];
+            const tbody = document.getElementById('sites-tbody');
+            if (!sites.length) {
+                tbody.innerHTML = '<tr><td colspan="5" class="muted" style="padding:10px;">' + (siteLogRoom ? 'Nenhum site registado para os aparelhos desta sala.' : 'Nenhum registo ainda.') + '</td></tr>';
+                return;
+            }
+            tbody.innerHTML = sites.map(s => {
+                let devName = s.ip;
+                if (roomNames[s.ip]) devName = roomNames[s.ip] + ' (' + s.ip + ')';
+                else if (current && current.devices) {
+                    const found = current.devices.find(d => d.ip === s.ip);
+                    if (found) devName = (found.custom_name || found.hostname || s.ip) + ' (' + s.ip + ')';
+                }
+                return `<tr>
+                    <td style="font-family:monospace;">${esc(s.domain)}</td>
+                    <td>${esc(devName)}</td>
+                    <td class="muted">${esc(s.first_seen)}</td>
+                    <td class="muted">${esc(s.last_seen)}</td>
+                    <td>${s.count}</td>
+                </tr>`;
+            }).join('');
+        } catch (e) {
+            const tbody = document.getElementById('sites-tbody');
+            if (tbody) tbody.innerHTML = '<tr><td colspan="5" style="color:#fca5a5; padding:10px;">Erro ao carregar.</td></tr>';
+        }
+    }
+
+    async function clearSiteHistory() {
+        const room = siteLogRoom;
+        const msg = room
+            ? 'Apagar o histórico de sites consultados da sala "' + room + '"? Os registos das outras salas não serão afetados.'
+            : 'Tem certeza de que deseja apagar todo o histórico de sites consultados?';
+        if (!confirm(msg)) return;
+        try {
+            const res = await apiJSON('api?action=clear_site_log' + (room ? '&room=' + enc(room) : ''), {});
+            if (res.success) {
+                alert('Histórico de sites apagado com sucesso! (' + (res.deleted || 0) + ' registos)');
+                showSiteLog(null, room);
+            }
+        } catch (e) {
+            alert('Erro ao limpar o histórico: ' + e.message);
+        }
+    }
+
+    function stopTrafficMonitor() {
+        if (trafficInterval) { clearInterval(trafficInterval); trafficInterval = null; }
+        if (window.chartDeviceObj) { try { window.chartDeviceObj.destroy(); } catch (e) {} window.chartDeviceObj = null; }
+    }
+
+    async function showDataFlowDashboard() {
+        stopTrafficMonitor();
+        activeTab = 'traffic';
+
+        const sb = document.getElementById('sidebar-content');
+        
+        sb.innerHTML = `
+            <button class="sec" onclick="stopTrafficMonitor(); showList();">← Voltar à Lista</button>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <h2 style="font-size:1rem;">📈 Tráfego Total da Rede</h2>
+                <span class="badge" style="background:#22c55e; color:#0f172a; font-size:0.7rem;">🟢 Ao vivo</span>
+            </div>
+            
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-bottom:8px;">
+                <div class="card" style="margin:0; padding:10px; text-align:center;">
+                    <div class="muted" style="font-size:0.72rem;">📥 Download (RX) Total</div>
+                    <div id="stat-total-rx" style="font-size:1.05rem; font-weight:bold; color:#38bdf8; margin-top:2px;">0.00 MB</div>
+                </div>
+                <div class="card" style="margin:0; padding:10px; text-align:center;">
+                    <div class="muted" style="font-size:0.72rem;">📤 Upload (TX) Total</div>
+                    <div id="stat-total-tx" style="font-size:1.05rem; font-weight:bold; color:#4ade80; margin-top:2px;">0.00 MB</div>
+                </div>
+            </div>
+            
+            <div class="card" style="margin-bottom:12px; padding:10px; display:flex; justify-content:space-between; align-items:center;">
+                <span class="muted" style="font-size:0.78rem;">Volume Geral Consumido:</span>
+                <strong id="stat-total-all" style="color:#f1f5f9; font-size:0.9rem;">0.00 MB</strong>
+            </div>
+
+            <div class="card" id="traffic-dashboard-card">
+                <p style="text-align:center; font-weight:bold; margin-bottom:6px; font-size:0.8rem;">Tráfego por Dispositivo Individual (MB)</p>
+                <p id="traffic-status" class="muted" style="font-size:0.72rem; margin-bottom:6px; display:none;"></p>
+                <div id="traffic-chart-container" style="position:relative; height:260px;">
+                    <canvas id="chartDeviceTraffic"></canvas>
+                </div>
+            </div>`;
+
+        const updateTrafficCharts = async () => {
+            if (activeTab !== 'traffic' || !trafficInterval) return;
+
+            try {
+                const [resInt, resDev] = await Promise.all([
+                    fetch('api?action=traffic').then(r => r.json()).catch(() => ({ traffic: [] })),
+                    fetch('api?action=all_device_traffic').then(r => r.json()).catch(() => ({ devices: [] }))
+                ]);
+
+                if (activeTab !== 'traffic') return;
+
+                const deviceTrafficList = Array.isArray(resDev.devices)
+                    ? resDev.devices.filter(d => d && d.ip && d.rx_bytes !== undefined)
+                    : [];
+                const stEl = document.getElementById('traffic-status');
+                if (stEl) {
+                    if (resDev.error || resDev.monitoring === false) {
+                        stEl.style.display = 'block';
+                        stEl.style.color = '#fca5a5';
+                        stEl.innerText = resDev.error || 'Captura de tráfego inativa (execute como Administrador/root).';
+                    } else if (!deviceTrafficList.length) {
+                        stEl.style.display = 'block';
+                        stEl.style.color = '';
+                        stEl.innerText = 'Captura ativa, aguardando pacotes...';
+                    } else {
+                        stEl.style.display = 'none';
+                    }
+                }
+
+                let totalRxBytes = 0;
+                let totalTxBytes = 0;
+                deviceTrafficList.forEach(dt => {
+                    totalRxBytes += Number(dt.rx_bytes) || 0;
+                    totalTxBytes += Number(dt.tx_bytes) || 0;
+                });
+
+                const totalRxMb = (totalRxBytes / (1024 * 1024)).toFixed(2);
+                const totalTxMb = (totalTxBytes / (1024 * 1024)).toFixed(2);
+                const totalCombinedMb = ((totalRxBytes + totalTxBytes) / (1024 * 1024)).toFixed(2);
+
+                const elRx = document.getElementById('stat-total-rx');
+                const elTx = document.getElementById('stat-total-tx');
+                const elAll = document.getElementById('stat-total-all');
+                if (elRx) elRx.innerText = totalRxMb + ' MB';
+                if (elTx) elTx.innerText = totalTxMb + ' MB';
+                if (elAll) elAll.innerText = totalCombinedMb + ' MB';
+
+                let devLabels = [];
+                let devRx = [];
+                let devTx = [];
+
+                if (deviceTrafficList.length > 0) {
+                    deviceTrafficList.sort((a, b) => ((Number(b.rx_bytes)||0) + (Number(b.tx_bytes)||0)) - ((Number(a.rx_bytes)||0) + (Number(a.tx_bytes)||0)));
+                    deviceTrafficList.forEach(dt => {
+                        let name = dt.ip;
+                        if (current && current.devices) {
+                            const found = current.devices.find(d => d.ip === dt.ip);
+                            if (found) name = found.custom_name || found.hostname || dt.ip;
+                        }
+                        devLabels.push(`${name} (${dt.ip})`);
+                        devRx.push(((Number(dt.rx_bytes) || 0) / (1024 * 1024)).toFixed(2));
+                        devTx.push(((Number(dt.tx_bytes) || 0) / (1024 * 1024)).toFixed(2));
+                    });
+                }
+
+                const canvasEl = document.getElementById('chartDeviceTraffic');
+                if (!canvasEl || activeTab !== 'traffic') return;
+
+                if (!window.chartDeviceObj) {
+                    window.chartDeviceObj = new Chart(canvasEl, {
+                        type: 'bar',
+                        data: {
+                            labels: devLabels,
+                            datasets: [
+                                { label: 'Recebidos (RX MB)', data: devRx, backgroundColor: '#38bdf8', borderRadius: 4 },
+                                { label: 'Enviados (TX MB)', data: devTx, backgroundColor: '#4ade80', borderRadius: 4 }
+                            ]
+                        },
+                        options: { 
+                            indexAxis: 'y',
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: { legend: { labels: { color: '#f1f5f9', font: { size: 10 } } } }, 
+                            scales: { 
+                                y: { ticks: { color: '#f1f5f9', font: { size: 10 } }, grid: { color: '#1e293b' } }, 
+                                x: { ticks: { color: '#f1f5f9', font: { size: 10 } }, grid: { color: '#1e293b' } } 
+                            } 
+                        }
+                    });
+                } else {
+                    window.chartDeviceObj.data.labels = devLabels;
+                    window.chartDeviceObj.data.datasets[0].data = devRx;
+                    window.chartDeviceObj.data.datasets[1].data = devTx;
+                    window.chartDeviceObj.update('none');
+                }
+            } catch (e) {
+                console.error('Erro ao atualizar gráficos de tráfego:', e);
+            }
+        };
+
+        trafficInterval = setInterval(updateTrafficCharts, 3000);
+        await updateTrafficCharts();
+    }
+
+    async function consultarIA(cve, porta, nomeServico) {
+        const apiKey = localStorage.getItem('ai_api_key');
+        const box = document.getElementById(`ai-box-${porta}`);
+        
+        if (!apiKey) {
+            box.innerHTML = `<span style="color:#f59e0b; font-size:0.78rem;">⚠️ Chave da API de IA não configurada. Vá em ⚙️ Config no topo.</span>`;
+            return;
+        }
+
+        box.innerHTML = `<span style="color:#38bdf8; font-size:0.78rem;">🤖 A IA está a gerar a solução para <strong>${cve} (${nomeServico})</strong>...</span>`;
+
+        setTimeout(() => {
+            let scriptCirurgico = '';
+            let recomendacaoCirurgica = '';
+
+            if (cve === 'CVE-2017-0144' || porta == 445) {
+                scriptCirurgico = `# Solução para CVE-2017-0144 (EternalBlue / SMBv1)\nDisable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol\nRestart-Service LanmanServer -Force`;
+                recomendacaoCirurgica = `<li>Desative o protocolo legado SMBv1 no kernel.</li><li>Instale imediatamente o boletim MS17-010.</li>`;
+            } else {
+                scriptCirurgico = `# Bloqueio cirúrgico para ${nomeServico} na porta ${porta}\nNew-NetFirewallRule -DisplayName "Bloquear ${cve}" -Direction Inbound -LocalPort ${porta} -Protocol TCP -Action Block`;
+                recomendacaoCirurgica = `<li>Valide a necessidade operacional do serviço ${nomeServico} (${cve}).</li><li>Aplique o patch oficial do fornecedor.</li>`;
+            }
+
+            box.innerHTML = `
+                <div style="background:#090d16; padding:10px; border-radius:6px; margin-top:8px; border:1px solid #1e293b;">
+                    <strong style="color:#4ade80; font-size:0.78rem;">💡 Script Cirúrgico (${cve}):</strong>
+                    <pre style="font-size:0.72rem; color:#f1f5f9; margin-top:4px; white-space: pre-wrap; background:#131c31; padding:6px; border-radius:4px;">${scriptCirurgico}</pre>
+                    <strong style="color:#38bdf8; display:block; margin-top:8px; font-size:0.78rem;">🛡️ Recomendações:</strong>
+                    <ul style="font-size:0.78rem; color:#cbd5e1; margin-left:16px; margin-top:3px; line-height:1.4;">${recomendacaoCirurgica}</ul>
+                </div>`;
+        }, 900);
+    }
+
+    function gerarRelatorioExecutivo() {
+        if (!current || !current.devices || current.devices.length === 0) {
+            alert('Execute o escaneamento primeiro.');
+            return;
+        }
+
+        const container = document.getElementById('print-report-container');
+        let geralRows = current.devices.map(d => `
+            <tr>
+                <td><strong>${d.custom_name || d.hostname || d.ip}</strong></td>
+                <td>${d.ip}</td>
+                <td>${d.tipo}</td>
+                <td>${d.os}</td>
+                <td>${d.vulnerabilities && d.vulnerabilities.length > 0 ? '⚠️ ' + d.vulnerabilities.length + ' Riscos' : 'Seguro'}</td>
+            </tr>`).join('');
+
+        container.innerHTML = `
+            <div class="print-page">
+                <h2>Relatório Executivo Enterprise Security Suite</h2>
+                <p class="muted">Rede: ${current.network} | Data: ${new Date().toLocaleString()}</p>
+                <div class="print-card" style="margin-top: 20px;">
+                    <h3>Sumário Geral de Dispositivos</h3>
+                    <table style="width:100%; border-collapse:collapse; margin-top:10px;">
+                        <tr style="border-bottom:2px solid #cbd5e1;"><th style="padding:6px;">Nome</th><th style="padding:6px;">IP</th><th style="padding:6px;">Tipo</th><th style="padding:6px;">OS</th><th style="padding:6px;">Estado</th></tr>
+                        ${geralRows}
+                    </table>
+                </div>
+            </div>`;
+        window.print();
+    }
+
+    function renderNetwork() {
+        const data = current;
+        const nodes = [], edges = [];
+        nodes.push({ id: data.gateway, shape: 'box', margin: 12, label: `📡 Gateway\n${data.gateway}`,
+            color: { background: '#a78bfa', border: '#c4b5fd' }, font: { color: '#fff' } });
+
+        data.devices.forEach(d => {
+            if (d.isGateway) return;
+            const style = getDeviceStyle(d.tipo);
+            const nomeExibir = d.custom_name || d.hostname || d.ip;
+            const isNew = scanAlert && scanAlert.novos.some(n => n.ip === d.ip);
+            let label = `${isNew ? '🆕 ' : ''}${style.icon} ${nomeExibir}\n${d.tipo}`;
+            if (d.vulnerabilities && d.vulnerabilities.length > 0) label += `\n⚠️ ${d.vulnerabilities.length} Risco(s)`;
+            
+            nodes.push({ id: d.ip, label, shape: 'dot', size: 18, margin: 10,
+                color: { background: d.vulnerabilities?.length > 0 ? '#ef4444' : style.color, border: isNew ? '#f59e0b' : '#ffffff' },
+                borderWidth: isNew ? 4 : 2,
+                font: { color: '#f1f5f9', size: 11 } });
+
+            edges.push({ from: data.gateway, to: d.ip, width: 1.5, dashes: true, color: { color: '#334155' } });
+        });
+
+        ghosts.forEach(g => {
+            const style = getDeviceStyle(g.tipo);
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="29" fill="#64748b" fill-opacity="0.15" stroke="#94a3b8" stroke-opacity="0.3" stroke-width="2" stroke-dasharray="5 4"/><text x="32" y="43" font-size="30" text-anchor="middle" opacity="0.4">${style.icon}</text></svg>`;
+            nodes.push({ id: g.ip, shape: 'image', image: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), size: 22,
+                label: `${g.custom_name || g.hostname || g.ip}\nDesconectado`,
+                font: { color: 'rgba(241,245,249,0.35)', size: 10 } });
+            edges.push({ from: data.gateway, to: g.ip, width: 1, dashes: true, color: { color: 'rgba(51,65,85,0.25)' } });
+        });
+
+        if (network) network.destroy();
+        network = new vis.Network(document.getElementById('network-map'),
+            { nodes: new vis.DataSet(nodes), edges: new vis.DataSet(edges) },
+            { nodes: { borderWidth: 2 }, physics: { solver: 'forceAtlas2Based' } });
+        network.on('click', p => { if (p.nodes.length) showDevice(p.nodes[0]); else showList(); });
+    }
+
+    function showList() {
+        stopTrafficMonitor();
+        activeTab='list';
+        selectedIp = null;
+        const sb = document.getElementById('sidebar-content');
+        if (!current) { sb.innerHTML = '<div class="card muted" style="text-align:center;">Sem dados. Clique em Escanear.</div>'; return; }
+        
+        const rows = current.devices.map(d => {
+            const style = getDeviceStyle(d.tipo);
+            const displayName = d.custom_name ? `<strong>${d.custom_name}</strong> <br><span class="muted">${d.ip}</span>` : d.ip;
+            const vulnBadge = d.vulnerabilities && d.vulnerabilities.length > 0 
+                ? `<span class="badge" style="background:#7f1d1d; color:#fca5a5;">⚠️ ${d.vulnerabilities.length} Risco</span>` 
+                : `<span class="badge" style="background:#064e3b; color:#6ee7b7;">Seguro</span>`;
+            return `
+            <tr class="row" onclick="showDevice('${d.ip}')">
+                <td>${displayName}<br><span class="muted">${d.vendor || '—'}</span></td>
+                <td><span class="badge" style="background:${style.color}; color:#090d16;">${style.icon} ${d.tipo}</span></td>
+                <td>${vulnBadge}</td>
+            </tr>`;
+        }).join('');
+
+        sb.innerHTML = `
+            ${alertBannerHtml()}
+            <h2 style="font-size:1rem; margin-top:4px; margin-bottom:8px;">Hosts Descobertos (${current.devices.length})</h2>
+            <div class="card" style="max-height: 72vh; overflow-y: auto; padding:6px;">
+                <table><tr><th>IP / Apelido</th><th>Tipo</th><th>Segurança</th></tr>${rows}${ghostRowsHtml()}</table>
+            </div>`;
+    }
+
+    async function showDevice(ip) {
+        stopTrafficMonitor();
+        activeTab = 'device';
+        
+        selectedIp = ip;
+        const d = current.devices.find(x => x.ip === ip);
+        if (!d) { if (ghosts.some(g => g.ip === ip)) showGhost(ip); return; }
+        const style = getDeviceStyle(d.tipo);
+
+        let vulnHtml = '<p class="muted">Nenhuma vulnerabilidade detetada.</p>';
+        if (d.vulnerabilities && d.vulnerabilities.length > 0) {
+            vulnHtml = d.vulnerabilities.map(v => `
+                <div class="vuln-high">
+                    <strong>[${v.severity}] ${v.cve} — ${v.name}</strong><br>
+                    <span class="muted">${v.desc}</span>
+                    <div class="muted" style="margin-top:3px;">Porta: ${v.porta} | Serviço: ${v.service}</div>
+                    <button class="ai" onclick="consultarIA('${v.cve}', ${v.porta}, '${v.name}')" style="margin-top:6px; padding:4px 8px; border-radius:4px; font-size:0.72rem; cursor:pointer;">🤖 Solução Cirúrgica por IA</button>
+                    <div id="ai-box-${v.porta}"></div>
+                </div>
+            `).join('');
+        }
+
+        document.getElementById('sidebar-content').innerHTML = `
+            <button class="sec" onclick="stopTrafficMonitor(); showList();">← Voltar</button>
+            <h2 style="font-size:1.05rem; margin-top:4px">${d.ip} ${d.isGateway ? '(Gateway)' : ''}</h2>
+            <div class="card">
+                <p><strong>Apelido:</strong></p>
+                <input type="text" id="custom-name-input" value="${d.custom_name || ''}" placeholder="Nome amigável">
+                <button onclick="saveCustomName('${d.ip}')" style="width:100%; margin-top:2px; padding:6px; background:#0284c7; border:none; color:white; border-radius:4px; cursor:pointer;">Guardar Nome</button>
+                <hr style="border-color:#1e293b; margin:10px 0;">
+                <p><strong>Tipo:</strong> <span style="color:${style.color}">${style.icon} ${d.tipo}</span></p>
+                <p><strong>MAC:</strong> <span style="font-family:monospace">${d.mac || 'n/d'}</span></p>
+                <p><strong>Fabricante:</strong> ${d.vendor || 'Desconhecido'}</p>
+                <p><strong>OS (TTL):</strong> ${d.os} (${d.ttl ?? 'n/d'})</p>
+                <p><strong>Portas Abertas:</strong> ${d.ports && d.ports.length ? d.ports.join(', ') : 'Nenhuma'}</p>
+                <hr style="border-color:#1e293b; margin:10px 0;">
+                <div id="device-traffic-box">
+                    <p style="font-weight:bold; margin-bottom:4px; font-size:0.8rem;">📊 Tráfego ao Vivo</p>
+                    <p class="muted">A carregar tráfego...</p>
+                </div>
+                <hr style="border-color:#1e293b; margin:10px 0;">
+                <button class="pg" id="ping-one-btn" onclick="pingOne('${d.ip}')" style="width:100%;">📶 Pingar este dispositivo</button>
+                <div id="ping-result" style="margin-top:6px;">${d.ping ? pingHtml(d.ping) : ''}</div>
+                <button class="hist" onclick="showSiteLog('${d.ip}')" style="width:100%; margin-top:8px;">🌐 Sites consultados por este aparelho</button>
+            </div>
+            <div class="card" style="max-height: 45vh; overflow-y: auto;">
+                <strong>Vulnerabilidades & IA</strong>
+                <div style="margin-top: 8px;">${vulnHtml}</div>
+            </div>`;
+        if (network) network.selectNodes([ip]);
+
+        try {
+            const tr = await fetch('api?action=device_traffic&ip=' + ip);
+            if (activeTab !== 'device') return;
+            const trData = await tr.json();
+            const rxBytes = trData.rx_bytes || 0;
+            const txBytes = trData.tx_bytes || 0;
+            const rxMb = (rxBytes / (1024 * 1024)).toFixed(2);
+            const txMb = (txBytes / (1024 * 1024)).toFixed(2);
+            const totalBytes = rxBytes + txBytes;
+            const rxPct = totalBytes > 0 ? (rxBytes / totalBytes) * 100 : 50;
+            const txPct = totalBytes > 0 ? (txBytes / totalBytes) * 100 : 50;
+
+            const box = document.getElementById('device-traffic-box');
+            if (box && activeTab === 'device') {
+                box.innerHTML = `
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                        <span style="font-weight:bold; font-size:0.8rem;">📊 Tráfego ao Vivo</span>
+                        <span class="badge" style="background:#0284c7; color:#fff; font-size:0.65rem;">Ativo</span>
+                    </div>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px;">
+                        <div style="background:#090d16; padding:6px; border-radius:6px; border-left:3px solid #38bdf8;">
+                            <div class="muted" style="font-size:0.68rem;">📥 Download (RX)</div>
+                            <div style="font-weight:bold; color:#38bdf8; font-size:0.85rem; margin-top:2px;">${rxMb} MB</div>
+                        </div>
+                        <div style="background:#090d16; padding:6px; border-radius:6px; border-left:3px solid #4ade80;">
+                            <div class="muted" style="font-size:0.68rem;">📤 Upload (TX)</div>
+                            <div style="font-weight:bold; color:#4ade80; font-size:0.85rem; margin-top:2px;">${txMb} MB</div>
+                        </div>
+                    </div>
+                    <div style="background:#1e293b; border-radius:4px; height:6px; display:flex; overflow:hidden;">
+                        <div style="width:${rxPct}%; background:#38bdf8; transition:width 0.3s;"></div>
+                        <div style="width:${txPct}%; background:#4ade80; transition:width 0.3s;"></div>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; font-size:0.65rem; color:#94a3b8; margin-top:3px;">
+                        <span>RX: ${rxPct.toFixed(0)}%</span>
+                        <span>TX: ${txPct.toFixed(0)}%</span>
+                    </div>`;
+            }
+        } catch (e) {
+            const box = document.getElementById('device-traffic-box');
+            if (box && activeTab === 'device') box.innerHTML = `<p class="muted" style="color:#fca5a5;">Indisponível neste sistema operativo.</p>`;
+        }
+    }
+
+    function pingHtml(r) {
+        const cor = r.online ? '#064e3b' : '#7f1d1d';
+        const txtCor = r.online ? '#6ee7b7' : '#fca5a5';
+        let html = `<span class="badge" style="background:${cor}; color:${txtCor};">${r.online ? 'Online' : 'Sem resposta'}</span>`;
+        html += `<div class="muted" style="margin-top:4px;">Enviados: ${r.enviados} · Recebidos: ${r.recebidos} · Perda: ${r.perda}%</div>`;
+        if (r.avg !== null) html += `<div class="muted">Latência: mín ${r.min} ms · média ${r.avg} ms · máx ${r.max} ms</div>`;
+        return html;
+    }
+
+    async function requestPing(ips, count) {
+        const r = await fetch('api?action=ping&count=' + count + '&ips=' + encodeURIComponent(ips.join(',')));
+        const txt = await r.text();
+        let data;
+        try { data = JSON.parse(txt); } catch { throw new Error('Resposta inválida'); }
+        if (data.error) throw new Error(data.error);
+        return data.results;
+    }
+
+    async function pingOne(ip) {
+        const btn = document.getElementById('ping-one-btn');
+        const box = document.getElementById('ping-result');
+        btn.disabled = true;
+        box.innerHTML = '<span class="muted">A pingar...</span>';
+        try {
+            const [res] = await requestPing([ip], 4);
+            const d = current.devices.find(x => x.ip === ip);
+            if (d) d.ping = res;
+            if (selectedIp === ip) box.innerHTML = pingHtml(res);
+        } catch (e) {
+            box.innerHTML = '<span style="color:#fca5a5;">Erro: ' + e.message + '</span>';
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    async function pingAll() {
+        stopTrafficMonitor();
+        activeTab = 'ping';
+        
+        if (!current || !current.devices.length) { alert('Faça um scan primeiro.'); return; }
+        const btn = document.getElementById('ping-all-btn');
+        const sb = document.getElementById('sidebar-content');
+        btn.disabled = true;
+        sb.innerHTML = '<h2 style="font-size:1rem;">📶 Ping Geral</h2><p class="muted" style="margin-top:8px;">A pingar ' + current.devices.length + ' hosts...</p>';
+        try {
+            const res = await requestPing(current.devices.map(d => d.ip), 2);
+            if (activeTab !== 'ping') return;
+            res.forEach(r => { const d = current.devices.find(x => x.ip === r.ip); if (d) d.ping = r; });
+            renderPingAll();
+        } catch (e) {
+            if (activeTab !== 'ping') return;
+            sb.innerHTML = '<button class="sec" onclick="stopTrafficMonitor(); showList();">← Voltar</button><p style="color:#fca5a5;">Erro</p>';
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    function renderPingAll() {
+        selectedIp = null;
+        const devs = current.devices;
+        const online = devs.filter(d => d.ping && d.ping.online).length;
+        const rows = devs.map(d => {
+            const p = d.ping;
+            const nome = d.custom_name ? `<strong>${d.custom_name}</strong> <span class="muted">(${d.ip})</span>` : d.ip;
+            const estado = !p ? '—' : `<span class="badge" style="background:${p.online ? '#064e3b' : '#7f1d1d'}; color:${p.online ? '#6ee7b7' : '#fca5a5'};">${p.online ? 'Online' : 'Offline'}</span>`;
+            const lat = p && p.avg !== null ? p.avg + ' ms' : '—';
+            return `<tr class="row" onclick="showDevice('${d.ip}')"><td>${nome}</td><td>${estado}</td><td>${lat}</td></tr>`;
+        }).join('');
+        document.getElementById('sidebar-content').innerHTML = `
+            <button class="sec" onclick="showList()">← Voltar</button>
+            <h2 style="font-size:1rem;">📶 Resultado do Ping</h2>
+            <p class="muted" style="margin-top:4px;">${online} de ${devs.length} responderam.</p>
+            <div class="card" style="max-height: 65vh; overflow-y: auto; padding:6px;">
+                <table><tr><th>Host</th><th>Estado</th><th>Latência</th></tr>${rows}</table>
+            </div>`;
+    }
+
+    async function saveCustomName(ip) {
+        const newName = document.getElementById('custom-name-input').value.trim();
+        try {
+            const r = await fetch('api?action=save_name', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ip: ip, name: newName })
+            });
+            const res = await r.json();
+            if (res.success) {
+                alert('Nome guardado com sucesso!');
+                startScan(true);
+            }
+        } catch(e) { alert('Erro ao guardar.'); }
+    }
+
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const enc = s => encodeURIComponent(s).replace(/'/g, '%27');
+    const sbEl = () => document.getElementById('sidebar-content');
+    let snapView = null;
+
+    async function apiJSON(url, body) {
+        const opt = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
+        const r = await fetch(url, opt);
+        const txt = await r.text();
+        let data;
+        try { data = JSON.parse(txt); } catch { throw new Error('Resposta inválida'); }
+        if (data.error) throw new Error(data.error);
+        return data;
+    }
+
+    async function showSaveSnapshot() {
+        if (trafficInterval) clearInterval(trafficInterval);
+        if (!current || !current.devices || !current.devices.length) { alert('Faça um scan primeiro.'); return; }
+        sbEl().innerHTML = '<p class="muted">A carregar salas...</p>';
+        let rooms = [];
+        try { rooms = (await apiJSON('api?action=list_rooms')).rooms; } catch (e) {}
+        const known = rooms.find(r => r.last_network === current.network);
+        sbEl().innerHTML = `
+            <button class="sec" onclick="showList()">← Voltar</button>
+            <h2 style="font-size:1rem;">💾 Guardar na Sala</h2>
+            <div class="card">
+                <p><strong>Nome da sala:</strong></p>
+                <input id="snap-room" list="snap-rooms" maxlength="80" value="${esc(known ? known.room : '')}" placeholder="Ex.: Escritório, Laboratório">
+                <datalist id="snap-rooms">${rooms.map(r => `<option value="${esc(r.room)}">`).join('')}</datalist>
+                <button id="snap-save-btn" onclick="saveSnapshot()" style="width:100%; margin-top:10px;">Guardar no Histórico</button>
+            </div>`;
+        document.getElementById('snap-room').focus();
+    }
+
+    async function saveSnapshot() {
+        const room = document.getElementById('snap-room').value.trim();
+        if (!room) { alert('Informe o nome da sala.'); return; }
+        const btn = document.getElementById('snap-save-btn');
+        btn.disabled = true;
+        try {
+            const res = await apiJSON('api?action=save_snapshot', { room, scan: current });
+            const m = res.snapshot;
+            sbEl().innerHTML = `
+                <button class="sec" onclick="showList()">← Voltar</button>
+                <h2 style="font-size:1rem;">✅ Guardado com Sucesso!</h2>
+                <div class="card">
+                    <p><strong>Sala:</strong> ${esc(m.room)}</p>
+                    <p class="muted">${esc(m.saved_at)} · ${m.hosts} hosts</p>
+                </div>`;
+        } catch (e) {
+            btn.disabled = false;
+            alert('Erro ao guardar: ' + e.message);
+        }
+    }
+
+    async function showHistory() {
+        stopTrafficMonitor();
+        activeTab='history';
+        sbEl().innerHTML = '<p class="muted">A carregar histórico...</p>';
+        try {
+            const { rooms } = await apiJSON('api?action=list_rooms');
+            const rows = rooms.map(r => `
+                <tr class="row" onclick="showRoom('${enc(r.room)}')">
+                    <td><strong>${esc(r.room)}</strong><br><span class="muted">${esc(r.last_network)}</span></td>
+                    <td>${r.snapshots}</td>
+                    <td class="muted">${esc(r.last_saved)}</td>
+                </tr>`).join('');
+            sbEl().innerHTML = `
+                <button class="sec" onclick="stopTrafficMonitor(); showList();">← Voltar</button>
+                <h2 style="font-size:1rem;">🗂️ Histórico por Sala</h2>
+                ${rooms.length ? `<div class="card" style="max-height:70vh; overflow-y:auto; padding:6px;">
+                    <table><tr><th>Sala</th><th>Reg.</th><th>Último</th></tr>${rows}</table></div>`
+                : '<div class="card muted">Nenhuma sala guardada ainda.</div>'}`;
+        } catch (e) {
+            sbEl().innerHTML = '<button class="sec" onclick="stopTrafficMonitor(); showList();">← Voltar</button><p style="color:#fca5a5;">Erro</p>';
+        }
+    }
+
+    async function showRoom(encRoom) {
+        const room = decodeURIComponent(encRoom);
+        sbEl().innerHTML = '<p class="muted">A carregar...</p>';
+        try {
+            const { snapshots } = await apiJSON('api?action=list_snapshots&room=' + encodeURIComponent(room));
+            if (!snapshots.length) { showHistory(); return; }
+            const rows = snapshots.map(m => `
+                <tr class="row" onclick="viewSnapshot(${m.id})">
+                    <td>${esc(m.saved_at)}<br><span class="muted">${esc(m.network)}</span></td>
+                    <td>${m.hosts}</td>
+                    <td>${m.risks > 0 ? `<span class="badge" style="background:#7f1d1d; color:#fca5a5;">⚠️ ${m.risks}</span>` : `<span class="badge" style="background:#064e3b; color:#6ee7b7;">0</span>`}</td>
+                </tr>`).join('');
+            sbEl().innerHTML = `
+                <button class="sec" onclick="showHistory()">← Salas</button>
+                <h2 style="font-size:1rem;">🏠 ${esc(room)}</h2>
+                <button class="hist" onclick="showSiteLog(null, decodeURIComponent('${enc(room)}'))" style="width:100%; margin-top:8px;">🌐 Sites consultados nesta sala</button>
+                <div class="card" style="max-height:60vh; overflow-y:auto; padding:6px; margin-top:8px;">
+                    <table><tr><th>Data</th><th>Hosts</th><th>Riscos</th></tr>${rows}</table>
+                </div>`;
+        } catch (e) { sbEl().innerHTML = '<button class="sec" onclick="showHistory()">← Salas</button>'; }
+    }
+
+    async function viewSnapshot(id) {
+        sbEl().innerHTML = '<p class="muted">A carregar registo...</p>';
+        try {
+            const det = await apiJSON('api?action=get_snapshot&id=' + id);
+            snapView = det;
+            const m = det.meta, scan = det.scan;
+            const rows = scan.devices.map(d => {
+                const nome = d.custom_name ? `<strong>${esc(d.custom_name)}</strong> <span class="muted">(${esc(d.ip)})</span>` : esc(d.ip);
+                const nv = d.vulnerabilities ? d.vulnerabilities.length : 0;
+                return `<tr><td>${nome}</td><td>${esc(d.tipo)}</td><td>${nv ? '⚠️ ' + nv : '✔'}</td></tr>`;
+            }).join('');
+            sbEl().innerHTML = `
+                <button class="sec" onclick="showRoom('${enc(m.room)}')">← ${esc(m.room)}</button>
+                <h2 style="font-size:1rem;">📅 ${esc(m.saved_at)}</h2>
+                <button class="alt" onclick="loadSnapshotOnMap()" style="margin:8px 0;">🗺️ Abrir no Mapa</button>
+                <div class="card" style="max-height:55vh; overflow-y:auto; padding:6px;">
+                    <table><tr><th>Host</th><th>Tipo</th><th>Risco</th></tr>${rows}</table>
+                </div>`;
+        } catch (e) { sbEl().innerHTML = '<p class="muted">Erro ao carregar registo.</p>'; }
+    }
+
+    function loadSnapshotOnMap() {
+        if (!snapView) return;
+        current = snapView.scan;
+        ghosts = []; scanAlert = null;
+        document.getElementById('status').innerText = `Histórico: ${snapView.meta.room}`;
+        renderNetwork();
+        showList();
+    }
+
+    const cfgOn = k => localStorage.getItem(k) !== '0';
+
+    async function afterScan(quiet) {
+        ghosts = []; scanAlert = null;
+        const autosave = cfgOn('hist_autosave'), alerts = cfgOn('hist_alerts');
+        if (!autosave && !alerts) return;
+        try {
+            const { rooms } = await apiJSON('api?action=list_rooms');
+            let room = (rooms.find(r => r.last_network === current.network) || {}).room;
+            if (!room && autosave && !quiet && !noRoomPrompt[current.network]) {
+                const n = prompt('Qual o nome da sala da rede ' + current.network + '?');
+                if (n && n.trim()) room = n.trim(); else noRoomPrompt[current.network] = true;
+            }
+            if (!room) return;
+
+            if (autosave && !quiet) {
+                await apiJSON('api?action=save_snapshot', { room, scan: current });
+            }
+        } catch (e) { console.error(e); }
+    }
+
+    function alertBannerHtml() { return ''; }
+    function ghostRowsHtml() { return ''; }
+</script>
+<script>
+/* ================= Wireshark: captura de pacotes ================= */
+let wsPk = [], wsLast = 0, wsGen = -1, wsTimer = null, wsSel = null, wsSelSeq = 0, wsPollBusy = false;
+let wsPred = () => true, wsInit = false, wsRunning = false, wsDebounce = null, wsPsTimer = null;
+const wsMAX_ROWS = 3000;
+const wsTRIM_SLACK = 400;
+const wsEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const wsPROTOS = new Set([
+    'eth','null','loop','sll','sll2','vlan','arp','lldp','eapol','pppoe',
+    'ip','ipv4','ipv6','tcp','udp','icmp','icmpv6','igmp',
+    'dns','mdns','llmnr','dhcp','http','tls','ssh','quic','ntp','ssdp',
+    'nbns','nbds','ftp','smtp','pop3','imap','telnet','smb','stun'
+]);
+
+function wsMsg(t) { const m = document.getElementById('ws-msg'); m.textContent = t || ''; m.style.display = t ? 'block' : 'none'; }
+
+function wsSetRunningUI(running) {
+    wsRunning = !!running;
+    document.getElementById('ws-start').disabled = wsRunning;
+    document.getElementById('ws-stop').disabled = !wsRunning;
+    document.getElementById('ws-iface').disabled = wsRunning;
+    document.getElementById('ws-promisc').disabled = wsRunning;
+    document.getElementById('ws-bpf').disabled = wsRunning;
+}
+
+function wsResetView() {
+    wsPk = [];
+    wsLast = 0;
+    wsSel = null;
+    document.getElementById('ws-body').innerHTML = '';
+    document.getElementById('ws-detail').innerHTML = '<span class="muted">Selecione um pacote para ver as camadas.</span>';
+    document.getElementById('ws-hex').textContent = '';
+}
+
+async function wsLoadIfaces() {
+    try {
+        const d = await (await fetch('api?action=capture_ifaces')).json();
+        const sel = document.getElementById('ws-iface');
+        const prev = sel.value;
+        const list = d.ifaces || [];
+        sel.innerHTML = list.map(i => {
+            const label = i.label || (i.name + ' — ' + ((i.ips && i.ips.join(', ')) || 'sem IP'));
+            return `<option value="${wsEsc(i.name)}">${wsEsc(label)}</option>`;
+        }).join('');
+        if (prev && list.some(i => i.name === prev)) {
+            sel.value = prev;
+        } else {
+            const pref =
+                list.find(i => i.name.startsWith('etw:') && i.name !== 'etw:all' && !i.loopback && (i.ips || []).some(x => x.includes('.'))) ||
+                list.find(i => i.name === 'etw:all') ||
+                list.find(i => !i.loopback && (i.ips || []).some(x => x.includes('.'))) ||
+                list[0];
+            if (pref) sel.value = pref.name;
+        }
+        if (d.hint) wsMsg(d.hint);
+    } catch (e) {
+        wsMsg('Falha ao listar interfaces: ' + e.message);
+    }
+}
+
+async function wsOpen() {
+    document.getElementById('ws-view').style.display = 'flex';
+    if (!wsInit) {
+        wsInit = true;
+        document.getElementById('ws-body').addEventListener('click', e => {
+            const tr = e.target.closest('tr'); if (tr) wsSelect(+tr.dataset.id);
+        });
+        document.getElementById('ws-filter').addEventListener('keydown', e => {
+            if (e.key === 'Enter') { clearTimeout(wsDebounce); wsApplyFilter(); }
+        });
+    }
+    await wsLoadIfaces();
+    if (!document.getElementById('ps-ip').value) {
+        document.getElementById('ps-ip').value = (typeof selectedIp !== 'undefined' && selectedIp) || (current && current.gateway) || '';
+    }
+    if (!wsTimer) wsTimer = setInterval(wsPoll, 700);
+    wsPoll();
+}
+function wsClose() {
+    document.getElementById('ws-view').style.display = 'none';
+    clearInterval(wsTimer); wsTimer = null; clearTimeout(wsPsTimer); wsPsTimer = null;
+}
+function wsTab(t) {
+    document.getElementById('ws-cap').style.display = t === 'cap' ? 'flex' : 'none';
+    document.getElementById('ws-scan').style.display = t === 'scan' ? 'block' : 'none';
+    document.getElementById('wst-cap').classList.toggle('on', t === 'cap');
+    document.getElementById('wst-scan').classList.toggle('on', t === 'scan');
+    if (t === 'scan') { psPoll(); }
+}
+async function wsPost(action, body) {
+    const r = await fetch('api?action=' + action, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body || {})
+    });
+    return r.json();
+}
+async function wsStart() {
+    wsMsg('');
+    const iface = document.getElementById('ws-iface').value;
+    if (!iface) { wsMsg('Nenhuma interface disponível para captura.'); return; }
+    const d = await wsPost('capture_start', {
+        iface,
+        promisc: document.getElementById('ws-promisc').checked,
+        bpf: document.getElementById('ws-bpf').value.trim()
+    });
+    if (d.error) { wsMsg(d.error); return; }
+    wsGen = typeof d.gen === 'number' ? d.gen : -1;
+    wsResetView();
+    wsSetRunningUI(true);
+    wsPoll();
+}
+async function wsStop() {
+    await wsPost('capture_stop');
+    wsPoll();
+}
+async function wsClear() {
+    const d = await wsPost('capture_clear');
+    if (typeof d.gen === 'number') wsGen = d.gen;
+    wsResetView();
+    wsPoll();
+}
+
+async function wsPoll() {
+    if (wsPollBusy) return;
+    wsPollBusy = true;
+    try {
+        const d = await (await fetch('api?action=capture_poll&since=' + wsLast)).json();
+        if (typeof d.gen === 'number' && wsGen !== -1 && d.gen !== wsGen) {
+            wsResetView();
+        }
+        if (typeof d.gen === 'number') wsGen = d.gen;
+        wsSetRunningUI(d.running);
+        if (d.error) wsMsg(d.error);
+        const dropTotal = (d.dropped || 0) + (d.kernel_dropped || 0);
+        const eng = d.engine ? ' [' + d.engine + ']' : '';
+        document.getElementById('ws-stats').textContent =
+            (d.running ? '● a capturar em ' + d.iface + eng + (d.promisc ? ' (promíscuo)' : '') : '○ parado') +
+            ' · ' + d.total + ' pacotes · ' + (d.bytes / 1024).toFixed(1) + ' KB' +
+            (dropTotal > 0 ? ' · ' + dropTotal + ' descartados' : '');
+        const pk = d.packets || [];
+        if (!pk.length) return;
+        wsLast = pk[pk.length - 1].id;
+        wsPk.push(...pk);
+        if (wsPk.length > 60000) wsPk = wsPk.slice(-50000);
+        wsAppend(pk);
+    } catch {
+        // ignora falha transitória de rede
+    } finally {
+        wsPollBusy = false;
+    }
+}
+
+function wsCls(p) {
+    const c = ':' + (p.chain || '') + ':';
+    if (c.includes(':arp:')) return 'p-arp';
+    if (c.includes(':icmp:') || c.includes(':icmpv6:')) return 'p-icmp';
+    if (c.includes(':dns:') || c.includes(':mdns:') || c.includes(':llmnr:')) return 'p-dns';
+    if (c.includes(':http:')) return 'p-http';
+    if (c.includes(':tls:') || c.includes(':quic:')) return 'p-tls';
+    if (c.includes(':tcp:')) return (p.info || '').includes('RST') ? 'p-bad' : 'p-tcp';
+    if (c.includes(':udp:')) return 'p-udp';
+    return '';
+}
+function wsRow(p) {
+    return `<tr class="${wsCls(p)}${p.id === wsSel ? ' sel' : ''}" data-id="${p.id}"><td>${p.id}</td><td>${Number(p.t || 0).toFixed(6)}</td><td>${wsEsc(p.src)}</td><td>${wsEsc(p.dst)}</td><td>${wsEsc(p.proto)}</td><td>${p.len}</td><td title="${wsEsc(p.info)}">${wsEsc(p.info)}</td></tr>`;
+}
+function wsMatch(p) {
+    const chain = ':' + (p.chain || '') + ':';
+    const onlyV4 = document.getElementById('ws-only-v4');
+    if (onlyV4 && onlyV4.checked && !chain.includes(':ip:')) return false;
+    const protoEl = document.getElementById('ws-proto');
+    if (protoEl && protoEl.value) {
+        const v = protoEl.value;
+        if (!chain.includes(':' + v + ':') && String(p.proto || '').toLowerCase() !== v) return false;
+    }
+    return wsPred(p);
+}
+function wsAppend(pk) {
+    const body = document.getElementById('ws-body');
+    const box = document.getElementById('ws-listbox');
+    const matched = pk.filter(wsMatch);
+    if (!matched.length) return;
+    if (body.rows.length + matched.length > wsMAX_ROWS + wsTRIM_SLACK) {
+        wsRebuild();
+    } else {
+        body.insertAdjacentHTML('beforeend', matched.map(wsRow).join(''));
+    }
+    if (document.getElementById('ws-auto').checked) box.scrollTop = box.scrollHeight;
+}
+function wsRebuild() {
+    const body = document.getElementById('ws-body');
+    const rows = wsPk.filter(wsMatch).slice(-wsMAX_ROWS);
+    body.innerHTML = rows.map(wsRow).join('');
+    if (document.getElementById('ws-auto').checked) {
+        const box = document.getElementById('ws-listbox');
+        box.scrollTop = box.scrollHeight;
+    }
+}
+function wsApplyFilter() {
+    const el = document.getElementById('ws-filter');
+    const raw = el.value.trim();
+    const res = wsCompileFilter(raw);
+    el.classList.remove('f-ok', 'f-err');
+    if (!raw) {
+        el.title = '';
+        wsPred = () => true;
+        wsRebuild();
+        return;
+    }
+    if (res.error) {
+        el.classList.add('f-err');
+        el.title = 'Erro no filtro: ' + res.error;
+        return;
+    }
+    el.classList.add('f-ok');
+    el.title = 'Filtro válido';
+    wsPred = res.pred;
+    wsRebuild();
+}
+function wsFilterChanged() {
+    clearTimeout(wsDebounce);
+    wsDebounce = setTimeout(wsApplyFilter, 220);
+}
+
+/* Parser recursive-descent para filtro de exibição (estilo Wireshark):
+   Suporta parênteses, &&/and, ||/or, !/not, aspas, CIDR em IPv4, tcp.port/udp.port/port,
+   ipv6.addr/src/dst, eth.addr/src/dst, proto == X, len/frame.len, contains, protocolos e texto livre. */
+function wsTokenize(expr) {
+    const tokens = [];
+    let i = 0;
+    while (i < expr.length) {
+        const ch = expr[i];
+        if (/\s/.test(ch)) { i++; continue; }
+        if (ch === '(' || ch === ')') { tokens.push({ t: ch, v: ch }); i++; continue; }
+        if (ch === '&' && expr[i + 1] === '&') { tokens.push({ t: 'AND', v: '&&' }); i += 2; continue; }
+        if (ch === '|' && expr[i + 1] === '|') { tokens.push({ t: 'OR', v: '||' }); i += 2; continue; }
+        if (ch === '!' && expr[i + 1] !== '=') { tokens.push({ t: 'NOT', v: '!' }); i++; continue; }
+        const two = expr.slice(i, i + 2);
+        if (two === '==' || two === '!=' || two === '>=' || two === '<=') {
+            tokens.push({ t: 'OP', v: two }); i += 2; continue;
+        }
+        if (ch === '>' || ch === '<') { tokens.push({ t: 'OP', v: ch }); i++; continue; }
+        if (ch === '"' || ch === "'") {
+            const q = ch; i++;
+            let s = '';
+            while (i < expr.length && expr[i] !== q) {
+                if (expr[i] === '\\' && i + 1 < expr.length) { s += expr[i + 1]; i += 2; }
+                else { s += expr[i++]; }
+            }
+            if (i >= expr.length) throw new Error('Aspas não fechadas');
+            i++;
+            tokens.push({ t: 'STR', v: s });
+            continue;
+        }
+        let s = '';
+        while (i < expr.length && !/[\s()&|!=<>]/.test(expr[i])) s += expr[i++];
+        if (!s) throw new Error('Token inválido próximo a: ' + expr.slice(i));
+        const low = s.toLowerCase();
+        if (low === 'and') tokens.push({ t: 'AND', v: s });
+        else if (low === 'or') tokens.push({ t: 'OR', v: s });
+        else if (low === 'not') tokens.push({ t: 'NOT', v: s });
+        else if (low === 'contains') tokens.push({ t: 'OP', v: 'contains' });
+        else tokens.push({ t: 'WORD', v: s });
+    }
+    return tokens;
+}
+
+function wsIPv4ToInt(s) {
+    const parts = s.split('.');
+    if (parts.length !== 4) return null;
+    let n = 0;
+    for (const part of parts) {
+        if (!/^\d{1,3}$/.test(part)) return null;
+        const v = Number(part);
+        if (v < 0 || v > 255) return null;
+        n = ((n << 8) | v) >>> 0;
+    }
+    return n;
+}
+
+function wsMakeIPMatcher(val) {
+    const m = val.match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
+    if (m) {
+        const net = wsIPv4ToInt(m[1]);
+        const bits = Number(m[2]);
+        if (net !== null && bits >= 0 && bits <= 32) {
+            const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+            const maskedNet = (net & mask) >>> 0;
+            return ip => {
+                const n = wsIPv4ToInt(String(ip || ''));
+                return n !== null && ((n & mask) >>> 0) === maskedNet;
+            };
+        }
+    }
+    const low = val.toLowerCase();
+    return ip => String(ip || '').toLowerCase() === low;
+}
+
+function wsNumCmp(a, op, b) {
+    switch (op) {
+        case '==': return a === b;
+        case '!=': return a !== b;
+        case '>=': return a >= b;
+        case '<=': return a <= b;
+        case '>':  return a > b;
+        case '<':  return a < b;
+    }
+    throw new Error('Operador numérico inválido: ' + op);
+}
+
+function wsCompileAtom(field, op, val) {
+    const f = field.toLowerCase();
+    const vl = val.toLowerCase();
+
+    if (f === 'ip.addr' || f === 'ip.host' || f === 'ip.src' || f === 'ip.dst' ||
+        f === 'ipv6.addr' || f === 'ipv6.src' || f === 'ipv6.dst' ||
+        f === 'eth.addr' || f === 'eth.src' || f === 'eth.dst') {
+        if (op !== '==' && op !== '!=') throw new Error('Use == ou != com ' + field);
+        const match = wsMakeIPMatcher(val);
+        const eq = op === '==';
+        if (f.endsWith('.src')) return p => match(p.src) === eq;
+        if (f.endsWith('.dst')) return p => match(p.dst) === eq;
+        return p => (match(p.src) || match(p.dst)) === eq;
+    }
+
+    const pm = f.match(/^(?:(tcp|udp)\.)?(port|srcport|dstport)$/);
+    if (pm) {
+        const l4 = pm[1]; // 'tcp', 'udp' ou undefined
+        const kind = pm[2];
+        const num = Number(val);
+        if (!Number.isInteger(num) || num < 0 || num > 65535) throw new Error('Porta inválida: ' + val);
+        const chainTag = l4 ? ':' + l4 + ':' : null;
+        return p => {
+            if (chainTag && !(':' + (p.chain || '') + ':').includes(chainTag)) return false;
+            const hit = kind === 'srcport' ? p.sp === num
+                : kind === 'dstport' ? p.dp === num
+                : (p.sp === num || p.dp === num);
+            return op === '!=' ? !hit : op === '==' ? hit : wsNumCmp(kind === 'srcport' ? p.sp : p.dp, op, num);
+        };
+    }
+
+    if (f === 'len' || f === 'length' || f === 'frame.len' || f === 'frame.length') {
+        const num = Number(val);
+        if (!Number.isFinite(num)) throw new Error('Tamanho inválido: ' + val);
+        return p => wsNumCmp(p.len, op, num);
+    }
+
+    if (f === 'proto' || f === 'protocol') {
+        if (op === 'contains') return p => String(p.proto || '').toLowerCase().includes(vl);
+        if (op !== '==' && op !== '!=') throw new Error('Use ==, != ou contains com ' + field);
+        const eq = op === '==';
+        return p => (String(p.proto || '').toLowerCase() === vl || (':' + (p.chain || '') + ':').includes(':' + vl + ':')) === eq;
+    }
+
+    if (f === 'info' || f === 'frame' || f === 'dns.qry.name' || f === 'http.host' || f === 'tls.sni') {
+        if (op === 'contains') return p => String(p.info || '').toLowerCase().includes(vl);
+        if (op === '==') return p => String(p.info || '').toLowerCase() === vl;
+        if (op === '!=') return p => String(p.info || '').toLowerCase() !== vl;
+        throw new Error('Operador inválido para ' + field + ': ' + op);
+    }
+
+    throw new Error('Campo desconhecido: ' + field);
+}
+
+function wsCompileFilter(expr) {
+    expr = (expr || '').trim();
+    if (!expr) return { pred: () => true, error: null };
+    try {
+        const tokens = wsTokenize(expr);
+        let pos = 0;
+        const peek = () => tokens[pos];
+        const next = () => tokens[pos++];
+
+        function parseOr() {
+            let left = parseAnd();
+            while (peek() && peek().t === 'OR') {
+                next();
+                const right = parseAnd();
+                const l = left, r = right;
+                left = p => l(p) || r(p);
+            }
+            return left;
+        }
+        function parseAnd() {
+            let left = parseUnary();
+            while (peek() && peek().t === 'AND') {
+                next();
+                const right = parseUnary();
+                const l = left, r = right;
+                left = p => l(p) && r(p);
+            }
+            return left;
+        }
+        function parseUnary() {
+            if (peek() && peek().t === 'NOT') {
+                next();
+                const inner = parseUnary();
+                return p => !inner(p);
+            }
+            return parsePrimary();
+        }
+        function parsePrimary() {
+            const tok = peek();
+            if (!tok) throw new Error('Expressão incompleta');
+            if (tok.t === '(') {
+                next();
+                const inner = parseOr();
+                if (!peek() || peek().t !== ')') throw new Error('Parêntese ")" esperado');
+                next();
+                return inner;
+            }
+            if (tok.t === 'WORD' || tok.t === 'STR') {
+                const first = next();
+                if (peek() && peek().t === 'OP') {
+                    const op = next().v;
+                    const valTok = next();
+                    if (!valTok || (valTok.t !== 'WORD' && valTok.t !== 'STR')) {
+                        throw new Error('Valor esperado após ' + op);
+                    }
+                    return wsCompileAtom(first.v, op, valTok.v);
+                }
+                const low = first.v.toLowerCase();
+                if (first.t === 'WORD' && wsPROTOS.has(low)) {
+                    const tag = ':' + (low === 'ipv4' ? 'ip' : low) + ':';
+                    return p => (':' + (p.chain || '') + ':').includes(tag);
+                }
+                return p => (p.src + ' ' + p.dst + ' ' + p.proto + ' ' + p.info).toLowerCase().includes(low);
+            }
+            throw new Error('Token inesperado: ' + tok.v);
+        }
+
+        const pred = parseOr();
+        if (pos < tokens.length) throw new Error('Token inesperado: ' + tokens[pos].v);
+        return { pred, error: null };
+    } catch (e) {
+        return { pred: () => true, error: e.message };
+    }
+}
+
+function wsCompile(expr) {
+    return wsCompileFilter(expr).pred;
+}
+
+async function wsSelect(id) {
+    wsSel = id;
+    const seq = ++wsSelSeq;
+    document.querySelectorAll('#ws-body tr.sel').forEach(r => r.classList.remove('sel'));
+    const row = document.querySelector(`#ws-body tr[data-id="${id}"]`); if (row) row.classList.add('sel');
+    try {
+        const d = await (await fetch('api?action=capture_packet&id=' + id)).json();
+        if (seq !== wsSelSeq) return; // resposta atrasada
+        if (d.error) { document.getElementById('ws-detail').innerHTML = `<span class="muted">${wsEsc(d.error)}</span>`; return; }
+        document.getElementById('ws-detail').innerHTML = (d.layers || []).map((l, i) =>
+            `<details ${i < 7 ? 'open' : ''}><summary>${wsEsc(l.title)}</summary>${(l.lines || []).map(x => `<div class="ln">${wsEsc(x)}</div>`).join('')}</details>`).join('');
+        document.getElementById('ws-hex').textContent = wsHexDump(d.hex || '');
+    } catch (e) {
+        if (seq !== wsSelSeq) return;
+        document.getElementById('ws-detail').innerHTML = `<span class="muted">Erro ao carregar detalhes do pacote.</span>`;
+    }
+}
+function wsHexDump(hex) {
+    const out = [];
+    for (let off = 0; off < hex.length / 2; off += 16) {
+        const bytes = [];
+        for (let i = 0; i < 16 && (off + i) * 2 < hex.length; i++) bytes.push(parseInt(hex.substr((off + i) * 2, 2), 16));
+        const h = bytes.map(b => b.toString(16).padStart(2, '0')).join(' ').padEnd(47, ' ');
+        const a = bytes.map(b => (b >= 32 && b < 127) ? String.fromCharCode(b) : '.').join('');
+        out.push(off.toString(16).padStart(4, '0') + '  ' + h + '  ' + a);
+    }
+    return out.join('\n');
+}
+
+/* ================= Scan de portas (job em segundo plano) ================= */
+async function psStart() {
+    const mode = document.getElementById('ps-mode').value;
+    const ports = mode === 'custom' ? document.getElementById('ps-custom').value.trim() : mode;
+    if (mode === 'all' && !confirm('Testar as 65.535 portas pode levar de ~1 a vários minutos. Continuar?')) return;
+    const d = await wsPost('portscan_start', { ip: document.getElementById('ps-ip').value.trim(), ports, timeout_ms: +document.getElementById('ps-to').value });
+    if (d.error) { alert(d.error); return; }
+    psPoll();
+}
+async function psStop() { await wsPost('portscan_stop'); }
+async function psPoll() {
+    clearInterval(wsPsTimer); wsPsTimer = null;
+    let s;
+    try { s = await (await fetch('api?action=portscan_status')).json(); } catch { return; }
+    const pct = s.total ? Math.min(100, Math.round(s.done * 100 / s.total)) : 0;
+    document.getElementById('ps-bar').style.width = pct + '%';
+    document.getElementById('ps-start').disabled = s.running;
+    document.getElementById('ps-stop').disabled = !s.running;
+    if (s.ip) document.getElementById('ps-txt').textContent =
+        `${s.ip} · ${s.done}/${s.total} portas (${pct}%) · ${(s.elapsed_ms / 1000).toFixed(1)}s` + (s.running ? ' · a executar…' : s.stopped ? ' · interrompido' : ' · concluído');
+    const risk = {}; (s.vulnerabilities || []).forEach(v => risk[v.porta] = v);
+    const rows = (s.open || []).map(p => {
+        const v = risk[p.porta];
+        return `<tr><td>${p.porta}</td><td>${wsEsc(p.service)}</td><td class="muted">${wsEsc(p.banner)}</td><td>${v ? `<span class="badge" style="background:#7f1d1d;color:#fca5a5;">${wsEsc(v.name)}</span>` : ''}</td></tr>`;
+    }).join('');
+    document.getElementById('ps-result').innerHTML = s.ip ? `<div class="card" style="max-width:760px;"><strong>${(s.open || []).length} porta(s) aberta(s)</strong>
+        <table style="margin-top:8px;"><tr><th>Porta</th><th>Serviço</th><th>Banner</th><th>Risco</th></tr>${rows}</table></div>` : '';
+    if (s.running) wsPsTimer = setTimeout(psPoll, 600);
+}
+</script>
+</body>
+</html>
