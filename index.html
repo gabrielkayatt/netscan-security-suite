@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Enterprise Security Suite & AI Advisor</title>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/vis-network/9.1.2/standalone/umd/vis-network.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="assets/vis-network.min.js"></script>
+    <script src="assets/chart.min.js"></script>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
         body { background-color: #090d16; color: #f1f5f9; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
@@ -119,7 +119,7 @@
             </select>
             <input id="port-custom" placeholder="22,80,8000-8100" style="display:none; width:150px;">
             <button id="scan-btn" onclick="startScan()">🔍 Escanear</button>
-            <button class="dash" onclick="wsOpen()">🦈 Wireshark</button>
+            <button id="ws-btn" class="dash" onclick="wsOpen()">🦈 Wireshark</button>
             <button class="dash" onclick="showDashboard()">📊 SOC</button>
             <button class="dash" onclick="showDataFlowDashboard()">📈 Tráfego</button>
             <button class="cfg" onclick="showSettings()">⚙️ Config</button>
@@ -165,7 +165,7 @@
         <div id="ws-cap">
             <div class="ws-bar">
                 <select id="ws-iface" title="Interface de rede"></select>
-                <label class="check" title="Faz a placa aceitar todos os frames do segmento, não só os endereçados a este PC"><input type="checkbox" id="ws-promisc" checked><span>Modo promíscuo</span></label>
+                <label class="check" title="Modo promíscuo (aplicado no Linux AF_PACKET e Windows Raw Socket; no Windows NDIS ETW é controlado pelo driver)"><input type="checkbox" id="ws-promisc" checked><span>Modo promíscuo</span></label>
                 <input type="text" id="ws-bpf" placeholder="Filtro captura (BPF)" title="Opcional (nativo em Go): ex. tcp port 443, host 192.168.15.1, net 192.168.15.0/24, arp || dns">
                 <button id="ws-start" onclick="wsStart()">▶ Iniciar</button>
                 <button id="ws-stop" class="danger" onclick="wsStop()" disabled>■ Parar</button>
@@ -312,13 +312,12 @@
             
             current = data;
             st.innerText = `${data.devices.length} hosts detetados` + (data.scan_ms ? ` em ${(data.scan_ms/1000).toFixed(1)}s.` : '.');
+            progressBox.style.display = 'none';
+            renderNetwork();
+            showList();
             await afterScan(!!quiet);
-            
-            setTimeout(() => {
-                progressBox.style.display = 'none';
-                renderNetwork();
-                showList();
-            }, 400);
+            if (activeTab === 'list') { renderNetwork(); showList(); }
+            else { renderNetwork(); }
 
         } catch (e) {
             clearInterval(progressInterval);
@@ -346,7 +345,7 @@
                     <option value="gemini" ${savedProvider === 'gemini' ? 'selected' : ''}>Google Gemini API</option>
                 </select>
                 <p><strong>Chave da API (API Key):</strong></p>
-                <input type="password" id="cfg-key" value="${savedKey}" placeholder="sk-...">
+                <input type="password" id="cfg-key" value="${esc(savedKey)}" placeholder="sk-...">
                 <p class="muted" style="margin-top:4px;">Chave guardada de forma segura no seu navegador.</p>
                 <hr style="border-color:#1e293b; margin:14px 0;">
                 <p><strong>Histórico por sala:</strong></p>
@@ -370,9 +369,14 @@
         showList();
     }
 
+    function destroySOCCharts() {
+        if (window.chartOSObj) { try { window.chartOSObj.destroy(); } catch (e) {} window.chartOSObj = null; }
+        if (window.chartRiskObj) { try { window.chartRiskObj.destroy(); } catch (e) {} window.chartRiskObj = null; }
+    }
+
     function showDashboard() {
         stopTrafficMonitor();
-        activeTab='dashboard'
+        activeTab = 'dashboard';
         
         if (!current || !current.devices) {
             alert('Execute o escaneamento primeiro.');
@@ -381,13 +385,24 @@
 
         let totalHosts = current.devices.length;
         let totalRiscos = 0;
+        let sevCount = { alto: 0, medio: 0, baixo: 0 };
         let osCount = { Windows: 0, Linux: 0, Roteador: 0, Outros: 0 };
         
         current.devices.forEach(d => {
-            if (d.vulnerabilities) totalRiscos += d.vulnerabilities.length;
-            if (d.os.includes('Windows')) osCount.Windows++;
-            else if (d.os.includes('Linux')) osCount.Linux++;
-            else if (d.isGateway || d.tipo === 'Roteador') osCount.Roteador++;
+            if (d.vulnerabilities) {
+                d.vulnerabilities.forEach(v => {
+                    totalRiscos++;
+                    const sv = String(v.severity || '').toLowerCase();
+                    if (sv.includes('alto') || sv.includes('cr')) sevCount.alto++;
+                    else if (sv.includes('méd') || sv.includes('med')) sevCount.medio++;
+                    else sevCount.baixo++;
+                });
+            }
+            const osStr = String(d.os || '');
+            // Checa roteador ANTES de Linux porque o OS do gateway é "Roteador / Linux".
+            if (d.isGateway || d.tipo === 'Roteador') osCount.Roteador++;
+            else if (osStr.includes('Windows')) osCount.Windows++;
+            else if (osStr.includes('Linux')) osCount.Linux++;
             else osCount.Outros++;
         });
 
@@ -403,29 +418,32 @@
                 <canvas id="chartOS" style="max-height:160px;"></canvas>
             </div>
             <div class="card">
-                <p style="text-align:center; font-weight:bold; margin-bottom:6px; font-size:0.8rem;">Distribuição de Riscos</p>
+                <p style="text-align:center; font-weight:bold; margin-bottom:6px; font-size:0.8rem;">Distribuição de Riscos (Real)</p>
                 <canvas id="chartRisk" style="max-height:160px;"></canvas>
             </div>`;
 
-        setTimeout(() => {
-            new Chart(document.getElementById('chartOS'), {
-                type: 'doughnut',
-                data: {
-                    labels: ['Windows', 'Linux/Unix', 'Roteadores', 'Outros'],
-                    datasets: [{ data: [osCount.Windows, osCount.Linux, osCount.Roteador, osCount.Outros], backgroundColor: ['#38bdf8', '#4ade80', '#a78bfa', '#64748b'], borderWidth: 0 }]
-                },
-                options: { plugins: { legend: { labels: { color: '#f1f5f9', font: { size: 10 } } } } }
-            });
+        if (typeof Chart === 'undefined') return;
+        const cOS = document.getElementById('chartOS');
+        const cRisk = document.getElementById('chartRisk');
+        if (!cOS || !cRisk || activeTab !== 'dashboard') return;
 
-            new Chart(document.getElementById('chartRisk'), {
-                type: 'bar',
-                data: {
-                    labels: ['Crítico / Alto', 'Médio', 'Baixo'],
-                    datasets: [{ label: 'Qtd', data: [totalRiscos, Math.floor(totalRiscos * 0.4), 0], backgroundColor: '#ef4444', borderRadius: 4 }]
-                },
-                options: { plugins: { legend: { display: false } }, scales: { y: { ticks: { color: '#f1f5f9' }, grid: { color: '#1e293b' } }, x: { ticks: { color: '#f1f5f9' }, grid: { color: '#1e293b' } } } }
-            });
-        }, 100);
+        window.chartOSObj = new Chart(cOS, {
+            type: 'doughnut',
+            data: {
+                labels: ['Windows', 'Linux/Unix', 'Roteadores', 'Outros'],
+                datasets: [{ data: [osCount.Windows, osCount.Linux, osCount.Roteador, osCount.Outros], backgroundColor: ['#38bdf8', '#4ade80', '#a78bfa', '#64748b'], borderWidth: 0 }]
+            },
+            options: { plugins: { legend: { labels: { color: '#f1f5f9', font: { size: 10 } } } } }
+        });
+
+        window.chartRiskObj = new Chart(cRisk, {
+            type: 'bar',
+            data: {
+                labels: ['Crítico / Alto', 'Médio', 'Baixo'],
+                datasets: [{ label: 'Qtd', data: [sevCount.alto, sevCount.medio, sevCount.baixo], backgroundColor: ['#ef4444', '#f59e0b', '#38bdf8'], borderRadius: 4 }]
+            },
+            options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { color: '#f1f5f9', precision: 0 }, grid: { color: '#1e293b' } }, x: { ticks: { color: '#f1f5f9' }, grid: { color: '#1e293b' } } } }
+        });
     }
 
     let siteLogRoom = null;
@@ -527,6 +545,7 @@
     function stopTrafficMonitor() {
         if (trafficInterval) { clearInterval(trafficInterval); trafficInterval = null; }
         if (window.chartDeviceObj) { try { window.chartDeviceObj.destroy(); } catch (e) {} window.chartDeviceObj = null; }
+        destroySOCCharts();
     }
 
     async function showDataFlowDashboard() {
@@ -595,16 +614,13 @@
                     }
                 }
 
-                let totalRxBytes = 0;
-                let totalTxBytes = 0;
-                deviceTrafficList.forEach(dt => {
-                    totalRxBytes += Number(dt.rx_bytes) || 0;
-                    totalTxBytes += Number(dt.tx_bytes) || 0;
-                });
+                const totalRxBytes = Number(resDev.total_rx_bytes) || 0;
+                const totalTxBytes = Number(resDev.total_tx_bytes) || 0;
+                const totalCombinedBytes = Number(resDev.total_bytes) || 0;
 
                 const totalRxMb = (totalRxBytes / (1024 * 1024)).toFixed(2);
                 const totalTxMb = (totalTxBytes / (1024 * 1024)).toFixed(2);
-                const totalCombinedMb = ((totalRxBytes + totalTxBytes) / (1024 * 1024)).toFixed(2);
+                const totalCombinedMb = (totalCombinedBytes / (1024 * 1024)).toFixed(2);
 
                 const elRx = document.getElementById('stat-total-rx');
                 const elTx = document.getElementById('stat-total-tx');
@@ -632,7 +648,7 @@
                 }
 
                 const canvasEl = document.getElementById('chartDeviceTraffic');
-                if (!canvasEl || activeTab !== 'traffic') return;
+                if (!canvasEl || activeTab !== 'traffic' || typeof Chart === 'undefined') return;
 
                 if (!window.chartDeviceObj) {
                     window.chartDeviceObj = new Chart(canvasEl, {
@@ -670,37 +686,44 @@
         await updateTrafficCharts();
     }
 
-    async function consultarIA(cve, porta, nomeServico) {
-        const apiKey = localStorage.getItem('ai_api_key');
+    async function consultarIA(btn) {
+        const apiKey = (localStorage.getItem('ai_api_key') || '').trim();
+        const provider = localStorage.getItem('ai_provider') || 'openai';
+        const cve = btn.dataset.cve || '';
+        const porta = Number(btn.dataset.porta) || 0;
+        const service = btn.dataset.service || '';
+        const banner = btn.dataset.banner || '';
+        const os = btn.dataset.os || '';
+        const ip = btn.dataset.ip || '';
         const box = document.getElementById(`ai-box-${porta}`);
+        if (!box) return;
         
         if (!apiKey) {
             box.innerHTML = `<span style="color:#f59e0b; font-size:0.78rem;">⚠️ Chave da API de IA não configurada. Vá em ⚙️ Config no topo.</span>`;
             return;
         }
 
-        box.innerHTML = `<span style="color:#38bdf8; font-size:0.78rem;">🤖 A IA está a gerar a solução para <strong>${cve} (${nomeServico})</strong>...</span>`;
+        btn.disabled = true;
+        box.innerHTML = `<span style="color:#38bdf8; font-size:0.78rem;">🤖 Consultando ${esc(provider)} para <strong>${esc(cve)} (${esc(service)})</strong>...</span>`;
 
-        setTimeout(() => {
-            let scriptCirurgico = '';
-            let recomendacaoCirurgica = '';
-
-            if (cve === 'CVE-2017-0144' || porta == 445) {
-                scriptCirurgico = `# Solução para CVE-2017-0144 (EternalBlue / SMBv1)\nDisable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol\nRestart-Service LanmanServer -Force`;
-                recomendacaoCirurgica = `<li>Desative o protocolo legado SMBv1 no kernel.</li><li>Instale imediatamente o boletim MS17-010.</li>`;
-            } else {
-                scriptCirurgico = `# Bloqueio cirúrgico para ${nomeServico} na porta ${porta}\nNew-NetFirewallRule -DisplayName "Bloquear ${cve}" -Direction Inbound -LocalPort ${porta} -Protocol TCP -Action Block`;
-                recomendacaoCirurgica = `<li>Valide a necessidade operacional do serviço ${nomeServico} (${cve}).</li><li>Aplique o patch oficial do fornecedor.</li>`;
-            }
-
+        try {
+            const r = await fetch('api?action=ai_advise', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ provider, api_key: apiKey, cve, porta, service, banner, os, ip })
+            });
+            const data = await r.json();
+            if (data.error) throw new Error(data.error);
             box.innerHTML = `
                 <div style="background:#090d16; padding:10px; border-radius:6px; margin-top:8px; border:1px solid #1e293b;">
-                    <strong style="color:#4ade80; font-size:0.78rem;">💡 Script Cirúrgico (${cve}):</strong>
-                    <pre style="font-size:0.72rem; color:#f1f5f9; margin-top:4px; white-space: pre-wrap; background:#131c31; padding:6px; border-radius:4px;">${scriptCirurgico}</pre>
-                    <strong style="color:#38bdf8; display:block; margin-top:8px; font-size:0.78rem;">🛡️ Recomendações:</strong>
-                    <ul style="font-size:0.78rem; color:#cbd5e1; margin-left:16px; margin-top:3px; line-height:1.4;">${recomendacaoCirurgica}</ul>
+                    <strong style="color:#4ade80; font-size:0.78rem;">💡 Análise real (${esc(data.provider || provider)} · ${esc(cve)}):</strong>
+                    <pre style="font-size:0.74rem; color:#f1f5f9; margin-top:6px; white-space:pre-wrap; font-family:inherit; line-height:1.45;">${esc(data.content)}</pre>
                 </div>`;
-        }, 900);
+        } catch (e) {
+            box.innerHTML = `<span style="color:#fca5a5; font-size:0.78rem;">❌ ${esc(e.message)}</span>`;
+        } finally {
+            btn.disabled = false;
+        }
     }
 
     function gerarRelatorioExecutivo() {
@@ -712,17 +735,17 @@
         const container = document.getElementById('print-report-container');
         let geralRows = current.devices.map(d => `
             <tr>
-                <td><strong>${d.custom_name || d.hostname || d.ip}</strong></td>
-                <td>${d.ip}</td>
-                <td>${d.tipo}</td>
-                <td>${d.os}</td>
+                <td><strong>${esc(d.custom_name || d.hostname || d.ip)}</strong></td>
+                <td>${esc(d.ip)}</td>
+                <td>${esc(d.tipo)}</td>
+                <td>${esc(d.os)}</td>
                 <td>${d.vulnerabilities && d.vulnerabilities.length > 0 ? '⚠️ ' + d.vulnerabilities.length + ' Riscos' : 'Seguro'}</td>
             </tr>`).join('');
 
         container.innerHTML = `
             <div class="print-page">
                 <h2>Relatório Executivo Enterprise Security Suite</h2>
-                <p class="muted">Rede: ${current.network} | Data: ${new Date().toLocaleString()}</p>
+                <p class="muted">Rede: ${esc(current.network)} | Data: ${esc(new Date().toLocaleString())}</p>
                 <div class="print-card" style="margin-top: 20px;">
                     <h3>Sumário Geral de Dispositivos</h3>
                     <table style="width:100%; border-collapse:collapse; margin-top:10px;">
@@ -735,6 +758,10 @@
     }
 
     function renderNetwork() {
+        if (typeof vis === 'undefined') {
+            document.getElementById('network-map').innerHTML = '<div style="padding:2rem; color:#fca5a5;">Biblioteca de mapa (vis-network) indisponível.</div>';
+            return;
+        }
         const data = current;
         const nodes = [], edges = [];
         nodes.push({ id: data.gateway, shape: 'box', margin: 12, label: `📡 Gateway\n${data.gateway}`,
@@ -781,14 +808,14 @@
         
         const rows = current.devices.map(d => {
             const style = getDeviceStyle(d.tipo);
-            const displayName = d.custom_name ? `<strong>${d.custom_name}</strong> <br><span class="muted">${d.ip}</span>` : d.ip;
+            const displayName = d.custom_name ? `<strong>${esc(d.custom_name)}</strong> <br><span class="muted">${esc(d.ip)}</span>` : esc(d.ip);
             const vulnBadge = d.vulnerabilities && d.vulnerabilities.length > 0 
                 ? `<span class="badge" style="background:#7f1d1d; color:#fca5a5;">⚠️ ${d.vulnerabilities.length} Risco</span>` 
                 : `<span class="badge" style="background:#064e3b; color:#6ee7b7;">Seguro</span>`;
             return `
-            <tr class="row" onclick="showDevice('${d.ip}')">
-                <td>${displayName}<br><span class="muted">${d.vendor || '—'}</span></td>
-                <td><span class="badge" style="background:${style.color}; color:#090d16;">${style.icon} ${d.tipo}</span></td>
+            <tr class="row" onclick="showDevice('${esc(d.ip)}')">
+                <td>${displayName}<br><span class="muted">${esc(d.vendor || '—')}</span></td>
+                <td><span class="badge" style="background:${style.color}; color:#090d16;">${style.icon} ${esc(d.tipo)}</span></td>
                 <td>${vulnBadge}</td>
             </tr>`;
         }).join('');
@@ -814,37 +841,37 @@
         if (d.vulnerabilities && d.vulnerabilities.length > 0) {
             vulnHtml = d.vulnerabilities.map(v => `
                 <div class="vuln-high">
-                    <strong>[${v.severity}] ${v.cve} — ${v.name}</strong><br>
-                    <span class="muted">${v.desc}</span>
-                    <div class="muted" style="margin-top:3px;">Porta: ${v.porta} | Serviço: ${v.service}</div>
-                    <button class="ai" onclick="consultarIA('${v.cve}', ${v.porta}, '${v.name}')" style="margin-top:6px; padding:4px 8px; border-radius:4px; font-size:0.72rem; cursor:pointer;">🤖 Solução Cirúrgica por IA</button>
-                    <div id="ai-box-${v.porta}"></div>
+                    <strong>[${esc(v.severity)}] ${esc(v.cve)} — ${esc(v.name)}</strong><br>
+                    <span class="muted">${esc(v.desc)}</span>
+                    <div class="muted" style="margin-top:3px;">Porta: ${Number(v.porta) || 0} | Serviço: ${esc(v.service)}</div>
+                    <button class="ai" data-cve="${esc(v.cve)}" data-porta="${Number(v.porta) || 0}" data-service="${esc(v.service || v.name)}" data-banner="${esc(v.banner || '')}" data-os="${esc(d.os || '')}" data-ip="${esc(d.ip)}" onclick="consultarIA(this)" style="margin-top:6px; padding:4px 8px; border-radius:4px; font-size:0.72rem; cursor:pointer;">🤖 Solução Cirúrgica por IA</button>
+                    <div id="ai-box-${Number(v.porta) || 0}"></div>
                 </div>
             `).join('');
         }
 
         document.getElementById('sidebar-content').innerHTML = `
             <button class="sec" onclick="stopTrafficMonitor(); showList();">← Voltar</button>
-            <h2 style="font-size:1.05rem; margin-top:4px">${d.ip} ${d.isGateway ? '(Gateway)' : ''}</h2>
+            <h2 style="font-size:1.05rem; margin-top:4px">${esc(d.ip)} ${d.isGateway ? '(Gateway)' : ''}</h2>
             <div class="card">
                 <p><strong>Apelido:</strong></p>
-                <input type="text" id="custom-name-input" value="${d.custom_name || ''}" placeholder="Nome amigável">
-                <button onclick="saveCustomName('${d.ip}')" style="width:100%; margin-top:2px; padding:6px; background:#0284c7; border:none; color:white; border-radius:4px; cursor:pointer;">Guardar Nome</button>
+                <input type="text" id="custom-name-input" value="${esc(d.custom_name || '')}" placeholder="Nome amigável">
+                <button onclick="saveCustomName('${esc(d.ip)}')" style="width:100%; margin-top:2px; padding:6px; background:#0284c7; border:none; color:white; border-radius:4px; cursor:pointer;">Guardar Nome</button>
                 <hr style="border-color:#1e293b; margin:10px 0;">
-                <p><strong>Tipo:</strong> <span style="color:${style.color}">${style.icon} ${d.tipo}</span></p>
-                <p><strong>MAC:</strong> <span style="font-family:monospace">${d.mac || 'n/d'}</span></p>
-                <p><strong>Fabricante:</strong> ${d.vendor || 'Desconhecido'}</p>
-                <p><strong>OS (TTL):</strong> ${d.os} (${d.ttl ?? 'n/d'})</p>
-                <p><strong>Portas Abertas:</strong> ${d.ports && d.ports.length ? d.ports.join(', ') : 'Nenhuma'}</p>
+                <p><strong>Tipo:</strong> <span style="color:${style.color}">${style.icon} ${esc(d.tipo)}</span></p>
+                <p><strong>MAC:</strong> <span style="font-family:monospace">${esc(d.mac || 'n/d')}</span></p>
+                <p><strong>Fabricante:</strong> ${esc(d.vendor || 'Desconhecido')}</p>
+                <p><strong>OS (TTL):</strong> ${esc(d.os)} (${d.ttl ?? 'n/d'})</p>
+                <p><strong>Portas Abertas:</strong> ${d.ports && d.ports.length ? d.ports.map(p => Number(p)).join(', ') : 'Nenhuma'}</p>
                 <hr style="border-color:#1e293b; margin:10px 0;">
                 <div id="device-traffic-box">
                     <p style="font-weight:bold; margin-bottom:4px; font-size:0.8rem;">📊 Tráfego ao Vivo</p>
                     <p class="muted">A carregar tráfego...</p>
                 </div>
                 <hr style="border-color:#1e293b; margin:10px 0;">
-                <button class="pg" id="ping-one-btn" onclick="pingOne('${d.ip}')" style="width:100%;">📶 Pingar este dispositivo</button>
+                <button class="pg" id="ping-one-btn" onclick="pingOne('${esc(d.ip)}')" style="width:100%;">📶 Pingar este dispositivo</button>
                 <div id="ping-result" style="margin-top:6px;">${d.ping ? pingHtml(d.ping) : ''}</div>
-                <button class="hist" onclick="showSiteLog('${d.ip}')" style="width:100%; margin-top:8px;">🌐 Sites consultados por este aparelho</button>
+                <button class="hist" onclick="showSiteLog('${esc(d.ip)}')" style="width:100%; margin-top:8px;">🌐 Sites consultados por este aparelho</button>
             </div>
             <div class="card" style="max-height: 45vh; overflow-y: auto;">
                 <strong>Vulnerabilidades & IA</strong>
@@ -959,10 +986,10 @@
         const online = devs.filter(d => d.ping && d.ping.online).length;
         const rows = devs.map(d => {
             const p = d.ping;
-            const nome = d.custom_name ? `<strong>${d.custom_name}</strong> <span class="muted">(${d.ip})</span>` : d.ip;
+            const nome = d.custom_name ? `<strong>${esc(d.custom_name)}</strong> <span class="muted">(${esc(d.ip)})</span>` : esc(d.ip);
             const estado = !p ? '—' : `<span class="badge" style="background:${p.online ? '#064e3b' : '#7f1d1d'}; color:${p.online ? '#6ee7b7' : '#fca5a5'};">${p.online ? 'Online' : 'Offline'}</span>`;
             const lat = p && p.avg !== null ? p.avg + ' ms' : '—';
-            return `<tr class="row" onclick="showDevice('${d.ip}')"><td>${nome}</td><td>${estado}</td><td>${lat}</td></tr>`;
+            return `<tr class="row" onclick="showDevice('${esc(d.ip)}')"><td>${nome}</td><td>${estado}</td><td>${lat}</td></tr>`;
         }).join('');
         document.getElementById('sidebar-content').innerHTML = `
             <button class="sec" onclick="showList()">← Voltar</button>
@@ -982,11 +1009,16 @@
                 body: JSON.stringify({ ip: ip, name: newName })
             });
             const res = await r.json();
+            if (res.error) throw new Error(res.error);
             if (res.success) {
-                alert('Nome guardado com sucesso!');
-                startScan(true);
+                if (current && current.devices) {
+                    const d = current.devices.find(x => x.ip === ip);
+                    if (d) d.custom_name = newName;
+                }
+                renderNetwork();
+                showDevice(ip);
             }
-        } catch(e) { alert('Erro ao guardar.'); }
+        } catch(e) { alert('Erro ao guardar: ' + e.message); }
     }
 
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1005,7 +1037,8 @@
     }
 
     async function showSaveSnapshot() {
-        if (trafficInterval) clearInterval(trafficInterval);
+        stopTrafficMonitor();
+        activeTab = 'save';
         if (!current || !current.devices || !current.devices.length) { alert('Faça um scan primeiro.'); return; }
         sbEl().innerHTML = '<p class="muted">A carregar salas...</p>';
         let rooms = [];
@@ -1081,12 +1114,37 @@
                 </tr>`).join('');
             sbEl().innerHTML = `
                 <button class="sec" onclick="showHistory()">← Salas</button>
-                <h2 style="font-size:1rem;">🏠 ${esc(room)}</h2>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <h2 style="font-size:1rem;">🏠 ${esc(room)}</h2>
+                    <button class="sec" onclick="renameRoom('${enc(room)}')" style="margin-bottom:0; padding:4px 8px; font-size:0.72rem;">✏️ Renomear</button>
+                </div>
                 <button class="hist" onclick="showSiteLog(null, decodeURIComponent('${enc(room)}'))" style="width:100%; margin-top:8px;">🌐 Sites consultados nesta sala</button>
                 <div class="card" style="max-height:60vh; overflow-y:auto; padding:6px; margin-top:8px;">
                     <table><tr><th>Data</th><th>Hosts</th><th>Riscos</th></tr>${rows}</table>
                 </div>`;
         } catch (e) { sbEl().innerHTML = '<button class="sec" onclick="showHistory()">← Salas</button>'; }
+    }
+
+    async function renameRoom(encRoom) {
+        const oldName = decodeURIComponent(encRoom);
+        const newName = prompt('Novo nome para a sala "' + oldName + '":', oldName);
+        if (!newName || !newName.trim() || newName.trim() === oldName) return;
+        try {
+            const res = await apiJSON('api?action=rename_room', { old: oldName, new: newName.trim() });
+            showRoom(enc(res.room || newName.trim()));
+        } catch (e) {
+            alert('Erro ao renomear sala: ' + e.message);
+        }
+    }
+
+    async function deleteSnapshot(id, encRoom) {
+        if (!confirm('Apagar permanentemente este registo do histórico?')) return;
+        try {
+            await apiJSON('api?action=delete_snapshot', { id: Number(id) });
+            showRoom(encRoom);
+        } catch (e) {
+            alert('Erro ao apagar registo: ' + e.message);
+        }
     }
 
     async function viewSnapshot(id) {
@@ -1103,7 +1161,10 @@
             sbEl().innerHTML = `
                 <button class="sec" onclick="showRoom('${enc(m.room)}')">← ${esc(m.room)}</button>
                 <h2 style="font-size:1rem;">📅 ${esc(m.saved_at)}</h2>
-                <button class="alt" onclick="loadSnapshotOnMap()" style="margin:8px 0;">🗺️ Abrir no Mapa</button>
+                <div style="display:flex; gap:8px; margin:8px 0;">
+                    <button class="alt" onclick="loadSnapshotOnMap()">🗺️ Abrir no Mapa</button>
+                    <button class="danger" onclick="deleteSnapshot(${Number(m.id)}, '${enc(m.room)}')">🗑️ Apagar</button>
+                </div>
                 <div class="card" style="max-height:55vh; overflow-y:auto; padding:6px;">
                     <table><tr><th>Host</th><th>Tipo</th><th>Risco</th></tr>${rows}</table>
                 </div>`;
@@ -1121,6 +1182,35 @@
 
     const cfgOn = k => localStorage.getItem(k) !== '0';
 
+    function showToast(html) {
+        const t = document.getElementById('toast');
+        if (!t) return;
+        t.innerHTML = html;
+        t.style.display = 'block';
+        clearTimeout(window._toastTimer);
+        window._toastTimer = setTimeout(() => { t.style.display = 'none'; }, 9000);
+    }
+
+    function showGhost(ip) {
+        stopTrafficMonitor();
+        activeTab = 'ghost';
+        selectedIp = ip;
+        const g = ghosts.find(x => x.ip === ip);
+        if (!g) { showList(); return; }
+        const style = getDeviceStyle(g.tipo);
+        document.getElementById('sidebar-content').innerHTML = `
+            <button class="sec" onclick="showList()">← Voltar</button>
+            <h2 style="font-size:1.05rem; margin-top:4px">${esc(g.ip)} <span class="badge" style="background:#334155; color:#cbd5e1;">Desconectado</span></h2>
+            <div class="card">
+                <p><strong>Apelido:</strong> ${esc(g.custom_name || g.hostname || '—')}</p>
+                <p><strong>Tipo:</strong> <span style="color:${style.color}">${style.icon} ${esc(g.tipo || 'Computador')}</span></p>
+                <p><strong>MAC:</strong> <span style="font-family:monospace">${esc(g.mac || 'n/d')}</span></p>
+                <p><strong>Fabricante:</strong> ${esc(g.vendor || 'Desconhecido')}</p>
+                <p class="muted" style="margin-top:8px;">Visto pela última vez: ${esc(g.last_seen || 'n/d')}</p>
+            </div>`;
+        if (network) network.selectNodes([ip]);
+    }
+
     async function afterScan(quiet) {
         ghosts = []; scanAlert = null;
         const autosave = cfgOn('hist_autosave'), alerts = cfgOn('hist_alerts');
@@ -1134,14 +1224,53 @@
             }
             if (!room) return;
 
+            if (alerts) {
+                try {
+                    const { known } = await apiJSON('api?action=room_known&room=' + enc(room));
+                    if (known && known.length > 0) {
+                        const knownIPs = new Set(known.map(k => k.ip));
+                        const currentIPs = new Set(current.devices.map(d => d.ip));
+                        const novos = current.devices.filter(d => !knownIPs.has(d.ip));
+                        ghosts = known.filter(k => !currentIPs.has(k.ip)).map(k => ({ ...k.device, ip: k.ip, last_seen: k.last_seen }));
+                        if (novos.length > 0 || ghosts.length > 0) {
+                            scanAlert = { room, novos, sumiram: ghosts.length };
+                            if (novos.length > 0) {
+                                showToast(`<strong>🆕 ${novos.length} novo(s) aparelho(s) em ${esc(room)}</strong><br>` +
+                                    novos.slice(0, 6).map(n => esc(n.custom_name || n.ip)).join(', '));
+                            }
+                        }
+                    }
+                } catch (e) { console.error(e); }
+            }
+
             if (autosave && !quiet) {
                 await apiJSON('api?action=save_snapshot', { room, scan: current });
             }
         } catch (e) { console.error(e); }
     }
 
-    function alertBannerHtml() { return ''; }
-    function ghostRowsHtml() { return ''; }
+    function alertBannerHtml() {
+        if (!scanAlert) return '';
+        const novosLinks = (scanAlert.novos || []).map(n =>
+            `<span class="ip-link" onclick="showDevice('${esc(n.ip)}')">${esc(n.custom_name || n.ip)}</span>`
+        ).join(' ');
+        const parts = [];
+        if (novosLinks) parts.push(`🆕 <strong>Novo(s):</strong> ${novosLinks}`);
+        if (scanAlert.sumiram > 0) parts.push(`👻 ${scanAlert.sumiram} desconectado(s)`);
+        if (!parts.length) return '';
+        return `<div class="alert-new"><strong>${esc(scanAlert.room)}:</strong> ${parts.join(' · ')}</div>`;
+    }
+    function ghostRowsHtml() {
+        return ghosts.map(g => {
+            const style = getDeviceStyle(g.tipo);
+            const name = g.custom_name ? `<strong>${esc(g.custom_name)}</strong><br><span class="muted">${esc(g.ip)}</span>` : esc(g.ip);
+            return `<tr class="row ghost-row" onclick="showGhost('${esc(g.ip)}')">
+                <td>${name}<br><span class="muted">${esc(g.last_seen || 'offline')}</span></td>
+                <td><span class="badge" style="background:#334155; color:#cbd5e1;">${style.icon} ${esc(g.tipo || '—')}</span></td>
+                <td><span class="badge" style="background:#1e293b; color:#94a3b8;">Offline</span></td>
+            </tr>`;
+        }).join('');
+    }
 </script>
 <script>
 /* ================= Wireshark: captura de pacotes ================= */
@@ -1166,6 +1295,11 @@ function wsSetRunningUI(running) {
     document.getElementById('ws-iface').disabled = wsRunning;
     document.getElementById('ws-promisc').disabled = wsRunning;
     document.getElementById('ws-bpf').disabled = wsRunning;
+    const hdrBtn = document.getElementById('ws-btn');
+    if (hdrBtn) {
+        hdrBtn.textContent = wsRunning ? '🦈 Wireshark ●' : '🦈 Wireshark';
+        hdrBtn.title = wsRunning ? 'Captura ativa em segundo plano' : '';
+    }
 }
 
 function wsResetView() {
@@ -1284,11 +1418,28 @@ async function wsPoll() {
             ' · ' + d.total + ' pacotes · ' + (d.bytes / 1024).toFixed(1) + ' KB' +
             (dropTotal > 0 ? ' · ' + dropTotal + ' descartados' : '');
         const pk = d.packets || [];
-        if (!pk.length) return;
-        wsLast = pk[pk.length - 1].id;
-        wsPk.push(...pk);
-        if (wsPk.length > 60000) wsPk = wsPk.slice(-50000);
-        wsAppend(pk);
+        let retroChanged = false;
+        if (d.resolved) {
+            for (const p of wsPk) {
+                if (d.resolved[p.src]) {
+                    if (!p.raw_src) p.raw_src = p.src;
+                    p.src = d.resolved[p.src];
+                    retroChanged = true;
+                }
+                if (d.resolved[p.dst]) {
+                    if (!p.raw_dst) p.raw_dst = p.dst;
+                    p.dst = d.resolved[p.dst];
+                    retroChanged = true;
+                }
+            }
+        }
+        if (pk.length) {
+            wsLast = pk[pk.length - 1].id;
+            wsPk.push(...pk);
+            if (wsPk.length > 60000) wsPk = wsPk.slice(-50000);
+        }
+        if (retroChanged) wsRebuild();
+        else if (pk.length) wsAppend(pk);
     } catch {
         // ignora falha transitória de rede
     } finally {
@@ -1464,9 +1615,9 @@ function wsCompileAtom(field, op, val) {
         if (op !== '==' && op !== '!=') throw new Error('Use == ou != com ' + field);
         const match = wsMakeIPMatcher(val);
         const eq = op === '==';
-        if (f.endsWith('.src')) return p => match(p.src) === eq;
-        if (f.endsWith('.dst')) return p => match(p.dst) === eq;
-        return p => (match(p.src) || match(p.dst)) === eq;
+        if (f.endsWith('.src')) return p => (match(p.src) || (p.raw_src && match(p.raw_src))) === eq;
+        if (f.endsWith('.dst')) return p => (match(p.dst) || (p.raw_dst && match(p.raw_dst))) === eq;
+        return p => (match(p.src) || match(p.dst) || (p.raw_src && match(p.raw_src)) || (p.raw_dst && match(p.raw_dst))) === eq;
     }
 
     const pm = f.match(/^(?:(tcp|udp)\.)?(port|srcport|dstport)$/);
@@ -1481,7 +1632,11 @@ function wsCompileAtom(field, op, val) {
             const hit = kind === 'srcport' ? p.sp === num
                 : kind === 'dstport' ? p.dp === num
                 : (p.sp === num || p.dp === num);
-            return op === '!=' ? !hit : op === '==' ? hit : wsNumCmp(kind === 'srcport' ? p.sp : p.dp, op, num);
+            if (op === '!=') return !hit;
+            if (op === '==') return hit;
+            if (kind === 'srcport') return p.sp > 0 && wsNumCmp(p.sp, op, num);
+            if (kind === 'dstport') return p.dp > 0 && wsNumCmp(p.dp, op, num);
+            return (p.sp > 0 && wsNumCmp(p.sp, op, num)) || (p.dp > 0 && wsNumCmp(p.dp, op, num));
         };
     }
 
@@ -1625,9 +1780,9 @@ async function psStart() {
     if (d.error) { alert(d.error); return; }
     psPoll();
 }
-async function psStop() { await wsPost('portscan_stop'); }
+async function psStop() { await wsPost('portscan_stop'); psPoll(); }
 async function psPoll() {
-    clearInterval(wsPsTimer); wsPsTimer = null;
+    clearTimeout(wsPsTimer); wsPsTimer = null;
     let s;
     try { s = await (await fetch('api?action=portscan_status')).json(); } catch { return; }
     const pct = s.total ? Math.min(100, Math.round(s.done * 100 / s.total)) : 0;

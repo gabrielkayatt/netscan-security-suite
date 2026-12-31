@@ -15,6 +15,7 @@ type Layer struct {
 
 type dissected struct {
 	src, dst       string
+	rawSrc, rawDst string // endereços originais antes da resolução automática IPv4
 	ethSrc, ethDst string
 	sp, dp         int
 	chain          []string

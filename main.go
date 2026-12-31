@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"flag"
 	"log"
@@ -15,12 +16,13 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	_ "embed"
 )
 
 //go:embed index.html
 var indexHTML []byte
+
+//go:embed assets
+var assetsFS embed.FS
 
 type App struct {
 	dir    string
@@ -68,7 +70,14 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, map[string]any{"success": true, "deleted": n})
 
+	case "ai_advise":
+		a.handleAIAdvise(w, r)
+
 	case "save_name":
+		if r.Method != http.MethodPost {
+			writeErr(w, "Use POST.")
+			return
+		}
 		var in struct {
 			IP   string `json:"ip"`
 			Name string `json:"name"`
@@ -241,6 +250,11 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api", app.api)
+	assetServer := http.FileServer(http.FS(assetsFS))
+	mux.HandleFunc("/assets/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		assetServer.ServeHTTP(w, r)
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
@@ -257,6 +271,7 @@ func main() {
 		<-sigCh
 		log.Printf("Encerrando com segurança...")
 		cm.Stop()
+		stopDNSMonitor()
 		flushDNS(app)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -268,4 +283,6 @@ func main() {
 		log.Fatal(err)
 	}
 	cm.Stop()
+	stopDNSMonitor()
+	flushDNS(app)
 }

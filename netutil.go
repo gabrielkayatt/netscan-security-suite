@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -73,7 +74,7 @@ func readARP() map[string]string {
 	return res
 }
 
-/* ---------- Interfaces locais ---------- */
+/* ---------- Interfaces locais e Sub-rede ---------- */
 
 // IP IPv4 local -> MAC da interface (para identificar "este computador").
 func localIPv4() map[string]string {
@@ -91,6 +92,70 @@ func localIPv4() map[string]string {
 		}
 	}
 	return res
+}
+
+// subnetHostsFor determina o CIDR e os IPs utilizáveis da sub-rede de baseIP.
+// Usa a máscara real da interface local que contém baseIP (limitado a 1024 hosts);
+// se não encontrar interface correspondente ou a máscara for maior que /22, usa o /24 de baseIP.
+func subnetHostsFor(baseIP string) (string, []string) {
+	ip := net.ParseIP(baseIP).To4()
+	if ip == nil {
+		return "192.168.1.0/24", enumerateSubnet(net.IPv4(192, 168, 1, 0).To4(), net.CIDRMask(24, 32))
+	}
+	var chosen *net.IPNet
+	if ifs, err := net.Interfaces(); err == nil {
+		for _, ifc := range ifs {
+			if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+				continue
+			}
+			addrs, err := ifc.Addrs()
+			if err != nil {
+				continue
+			}
+			for _, ad := range addrs {
+				ipn, ok := ad.(*net.IPNet)
+				if !ok || ipn.IP.To4() == nil {
+					continue
+				}
+				if ipn.Contains(ip) {
+					ones, bits := ipn.Mask.Size()
+					if bits == 32 && ones >= 22 && ones <= 30 {
+						chosen = &net.IPNet{IP: ipn.IP.To4().Mask(ipn.Mask), Mask: ipn.Mask}
+						break
+					}
+				}
+			}
+			if chosen != nil {
+				break
+			}
+		}
+	}
+	if chosen == nil {
+		mask := net.CIDRMask(24, 32)
+		chosen = &net.IPNet{IP: ip.Mask(mask), Mask: mask}
+	}
+	ones, _ := chosen.Mask.Size()
+	return fmt.Sprintf("%s/%d", chosen.IP.String(), ones), enumerateSubnet(chosen.IP, chosen.Mask)
+}
+
+func enumerateSubnet(network net.IP, mask net.IPMask) []string {
+	ones, bits := mask.Size()
+	if bits != 32 || ones < 22 || ones > 30 {
+		mask = net.CIDRMask(24, 32)
+		network = network.To4().Mask(mask)
+		ones = 24
+	}
+	total := uint32(1) << uint32(32-ones)
+	if total <= 2 {
+		return nil
+	}
+	base := uint32(network[0])<<24 | uint32(network[1])<<16 | uint32(network[2])<<8 | uint32(network[3])
+	ips := make([]string, 0, total-2)
+	for i := uint32(1); i < total-1; i++ {
+		n := base + i
+		ips = append(ips, fmt.Sprintf("%d.%d.%d.%d", byte(n>>24), byte(n>>16), byte(n>>8), byte(n)))
+	}
+	return ips
 }
 
 /* ---------- Gateway ---------- */
@@ -136,9 +201,10 @@ type PingResult struct {
 }
 
 var (
-	reTTL  = regexp.MustCompile(`(?i)TTL=(\d+)`)
-	reTime = regexp.MustCompile(`(?i)(?:time|tempo)\s*([=<])\s*([\d.,]+)\s*ms`)
-	reBad  = regexp.MustCompile(`(?i)unreachable|inacess`)
+	reTTL      = regexp.MustCompile(`(?i)TTL=(\d+)`)
+	reTime     = regexp.MustCompile(`(?i)(?:time|tempo|tiempo|temps|zeit)\s*([=<])\s*([\d.,]+)\s*ms`)
+	reTimeFall = regexp.MustCompile(`([=<])\s*([\d.,]+)\s*ms`)
+	reBad      = regexp.MustCompile(`(?i)unreachable|inacess`)
 )
 
 func round1(f float64) float64 { return float64(int(f*10+0.5)) / 10 }
@@ -168,7 +234,11 @@ func pingHost(ip string, count int, waitMs int) PingResult {
 		r.Recebidos++
 		ttl, _ := strconv.Atoi(m[1])
 		r.TTL = &ttl
-		if t := reTime.FindStringSubmatch(line); t != nil {
+		t := reTime.FindStringSubmatch(line)
+		if t == nil {
+			t = reTimeFall.FindStringSubmatch(line)
+		}
+		if t != nil {
 			v := 1.0
 			if t[1] != "<" {
 				v, _ = strconv.ParseFloat(strings.Replace(t[2], ",", ".", 1), 64)
@@ -196,8 +266,12 @@ func pingHost(ip string, count int, waitMs int) PingResult {
 }
 
 func pingMany(ips []string, count int) []PingResult {
+	limit := 100
+	if runtime.GOOS == "windows" {
+		limit = 48
+	}
 	out := make([]PingResult, len(ips))
-	sem := make(chan struct{}, 200)
+	sem := make(chan struct{}, limit)
 	var wg sync.WaitGroup
 	for i, ip := range ips {
 		wg.Add(1)
@@ -213,13 +287,16 @@ func pingMany(ips []string, count int) []PingResult {
 }
 
 func pingSweep(ips []string) map[string]int {
-	wait := 1000
+	wait := 800
+	limit := 128
 	if runtime.GOOS == "windows" {
-		wait = 150
+		// Evita pico de 254 processos ping.exe simultâneos e reduz falsos negativos no Wi-Fi.
+		wait = 400
+		limit = 64
 	}
 	alive := map[string]int{}
 	var mu sync.Mutex
-	sem := make(chan struct{}, 254)
+	sem := make(chan struct{}, limit)
 	var wg sync.WaitGroup
 	for _, ip := range ips {
 		wg.Add(1)

@@ -331,3 +331,23 @@ func (m *ip4Mapper) Resolve(addr, ethMAC string) string {
 	}
 	return addr
 }
+
+// SnapshotResolved devolve uma cópia leve dos mapeamentos IPv6 -> IPv4 confirmados
+// para atualização retroativa das linhas já exibidas na interface.
+func (m *ip4Mapper) SnapshotResolved() map[string]string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if len(m.v6ToV4) == 0 {
+		return nil
+	}
+	out := make(map[string]string)
+	for k, v := range m.v6ToV4 {
+		if v != "" {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}

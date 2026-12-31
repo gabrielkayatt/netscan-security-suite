@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -22,8 +23,10 @@ type OUI struct {
 
 func newOUI(file string) *OUI {
 	o := &OUI{file: file, cache: map[string]string{}}
-	if b, err := os.ReadFile(file); err == nil {
-		_ = json.Unmarshal(b, &o.cache)
+	if file != "" {
+		if b, err := os.ReadFile(file); err == nil {
+			_ = json.Unmarshal(b, &o.cache)
+		}
 	}
 	return o
 }
@@ -48,7 +51,9 @@ func macPrivate(mac string) bool {
 
 func (o *OUI) Resolve(macs []string, maxOnline int) map[string]string {
 	out := map[string]string{}
-	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	client := &http.Client{Timeout: 1000 * time.Millisecond}
+	budgetCtx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+	defer cancel()
 	dirty := false
 	first := true
 
@@ -73,15 +78,23 @@ func (o *OUI) Resolve(macs []string, maxOnline int) map[string]string {
 			continue
 		}
 		out[mac] = "Desconhecido"
-		if maxOnline <= 0 {
+		if maxOnline <= 0 || budgetCtx.Err() != nil {
 			continue
 		}
 		maxOnline--
 		if !first {
-			time.Sleep(1100 * time.Millisecond)
+			select {
+			case <-time.After(400 * time.Millisecond):
+			case <-budgetCtx.Done():
+				continue
+			}
 		}
 		first = false
-		resp, err := client.Get("https://api.macvendors.com/" + url.PathEscape(mac))
+		req, err := http.NewRequestWithContext(budgetCtx, http.MethodGet, "https://api.macvendors.com/"+url.PathEscape(mac), nil)
+		if err != nil {
+			continue
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			continue
 		}
@@ -96,7 +109,7 @@ func (o *OUI) Resolve(macs []string, maxOnline int) map[string]string {
 			dirty = true
 		}
 	}
-	if dirty {
+	if dirty && o.file != "" {
 		o.mu.Lock()
 		b, _ := json.MarshalIndent(o.cache, "", "  ")
 		o.mu.Unlock()

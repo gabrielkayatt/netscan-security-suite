@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -63,19 +62,36 @@ type ScanResponse struct {
 	Devices []Device `json:"devices"`
 }
 
-var nvts = map[int]Vuln{
-	445:  {ID: "NVT-88392", CVE: "CVE-2017-0144", Name: "SMBv1 EternalBlue", Severity: "Alto", Desc: "Protocolo legado SMBv1 com risco de execução remota."},
-	3389: {ID: "NVT-11450", CVE: "CVE-2019-0708", Name: "RDP BlueKeep", Severity: "Alto", Desc: "Serviço de Área de Trabalho Remota exposto."},
-	21:   {ID: "NVT-44021", CVE: "CVE-2011-2523", Name: "vsftpd Backdoor", Severity: "Alto", Desc: "Porta FTP ativa com indício de versão vulnerável."},
-	6379: {ID: "NVT-90211", CVE: "CVE-2022-0543", Name: "Redis Unauthorized Access", Severity: "Alto", Desc: "Base de dados Redis acessível sem autenticação na rede."},
-}
-
+// mapVulns diferencia vulnerabilidade confirmada por banner de simples exposição de serviço,
+// evitando falsos positivos graves apenas por porta aberta.
 func mapVulns(ports []PortDetail) []Vuln {
 	vs := []Vuln{}
 	for _, p := range ports {
-		if v, ok := nvts[p.Porta]; ok {
+		bl := strings.ToLower(p.Banner)
+		var v *Vuln
+		switch p.Porta {
+		case 21:
+			if strings.Contains(bl, "vsftpd 2.3.4") {
+				v = &Vuln{ID: "NVT-44021", CVE: "CVE-2011-2523", Name: "vsftpd 2.3.4 Backdoor", Severity: "Alto", Desc: "Banner indica versão vsftpd 2.3.4 vulnerável a backdoor remoto."}
+			} else {
+				v = &Vuln{ID: "EXP-FTP", CVE: "EXPOSIÇÃO", Name: "FTP sem criptografia exposto", Severity: "Médio", Desc: "Porta FTP ativa transmite credenciais em texto claro. Prefira SFTP/FTPS."}
+			}
+		case 23:
+			v = &Vuln{ID: "EXP-TELNET", CVE: "EXPOSIÇÃO", Name: "Telnet em texto claro exposto", Severity: "Alto", Desc: "Protocolo Telnet não usa criptografia. Substitua por SSH."}
+		case 80:
+			v = &Vuln{ID: "EXP-HTTP", CVE: "EXPOSIÇÃO", Name: "Serviço HTTP sem TLS", Severity: "Baixo", Desc: "Interface HTTP aberta sem criptografia. Considere redirecionar para HTTPS."}
+		case 445:
+			v = &Vuln{ID: "EXP-SMB", CVE: "EXPOSIÇÃO", Name: "Compartilhamento SMB exposto", Severity: "Médio", Desc: "Porta SMB aberta na rede local. Verifique se SMBv1 está desativado e patches (MS17-010) aplicados."}
+		case 3389:
+			v = &Vuln{ID: "EXP-RDP", CVE: "EXPOSIÇÃO", Name: "Área de Trabalho Remota (RDP) exposta", Severity: "Médio", Desc: "Serviço RDP acessível na rede. Garanta NLA ativado, senha forte e patches atualizados."}
+		case 5900:
+			v = &Vuln{ID: "EXP-VNC", CVE: "EXPOSIÇÃO", Name: "Serviço VNC exposto", Severity: "Médio", Desc: "Acesso gráfico VNC acessível na rede. Restrinja por firewall ou túnel SSH."}
+		case 6379:
+			v = &Vuln{ID: "EXP-REDIS", CVE: "EXPOSIÇÃO", Name: "Serviço Redis acessível na rede", Severity: "Alto", Desc: "Redis exposto fora de localhost. Valide exigência de autenticação (requirepass) e bind local."}
+		}
+		if v != nil {
 			v.Porta, v.Service, v.Banner = p.Porta, p.Service, p.Banner
-			vs = append(vs, v)
+			vs = append(vs, *v)
 		}
 	}
 	return vs
@@ -161,6 +177,7 @@ func (a *App) runScan(target, portSpec string) (*ScanResponse, error) {
 	}
 	t0 := time.Now()
 	local := localIPv4()
+	realGW := defaultGateway()
 
 	// Define a rede: alvo informado > gateway real > IP local > padrão
 	var base string
@@ -169,9 +186,9 @@ func (a *App) runScan(target, portSpec string) (*ScanResponse, error) {
 		if ip == nil || ip.To4() == nil {
 			return nil, errors.New("IP alvo inválido.")
 		}
-		base = ip.String()
-	} else if gw := defaultGateway(); gw != "" {
-		base = gw
+		base = ip.To4().String()
+	} else if realGW != "" {
+		base = realGW
 	} else {
 		for ip := range local {
 			if !strings.HasPrefix(ip, "169.254.") {
@@ -183,23 +200,32 @@ func (a *App) runScan(target, portSpec string) (*ScanResponse, error) {
 	if base == "" {
 		base = "192.168.1.1"
 	}
-	pp := strings.Split(base, ".")
-	prefix := pp[0] + "." + pp[1] + "." + pp[2]
-	gateway := prefix + ".1"
 
-	all := make([]string, 0, 254)
-	inNet := map[string]bool{}
-	for i := 1; i < 255; i++ {
-		ip := prefix + "." + strconv.Itoa(i)
-		all = append(all, ip)
+	networkCIDR, all := subnetHostsFor(base)
+	inNet := make(map[string]bool, len(all))
+	for _, ip := range all {
 		inNet[ip] = true
 	}
 
-	// 1) Descoberta: ping paralelo + tabela ARP + este computador + gateway
+	// Preserva o gateway real detectado quando ele pertence à sub-rede escaneada.
+	gateway := ""
+	if realGW != "" && inNet[realGW] {
+		gateway = realGW
+	} else if pp := strings.Split(base, "."); len(pp) == 4 {
+		fallbackGW := pp[0] + "." + pp[1] + "." + pp[2] + ".1"
+		if inNet[fallbackGW] {
+			gateway = fallbackGW
+		}
+	}
+
+	// 1) Descoberta: ping paralelo + tabela ARP + este computador + gateway real
 	alive := pingSweep(all)
 	arp := readARP()
 
-	found := map[string]bool{gateway: true}
+	found := map[string]bool{}
+	if gateway != "" && (gateway == realGW || arp[gateway] != "") {
+		found[gateway] = true
+	}
 	for ip := range alive {
 		found[ip] = true
 	}
@@ -212,6 +238,9 @@ func (a *App) runScan(target, portSpec string) (*ScanResponse, error) {
 		if inNet[ip] {
 			found[ip] = true
 		}
+	}
+	if target != "" && inNet[base] {
+		found[base] = true
 	}
 	ips := make([]string, 0, len(found))
 	for ip := range found {
@@ -242,7 +271,7 @@ func (a *App) runScan(target, portSpec string) (*ScanResponse, error) {
 	wg.Add(3)
 	go func() { defer wg.Done(); ports = scanPorts(ips, portList) }()
 	go func() { defer wg.Done(); hosts = reverseDNS(ips) }()
-	go func() { defer wg.Done(); vendor = a.oui.Resolve(macs, 5) }()
+	go func() { defer wg.Done(); vendor = a.oui.Resolve(macs, 3) }()
 	wg.Wait()
 
 	names := a.loadNames()
@@ -254,7 +283,7 @@ func (a *App) runScan(target, portSpec string) (*ScanResponse, error) {
 			t := v
 			ttl = &t
 		}
-		isGw := ip == gateway
+		isGw := gateway != "" && ip == gateway
 		mac := macOf(ip)
 		_, isLocal := local[ip]
 
@@ -301,8 +330,11 @@ func (a *App) runScan(target, portSpec string) (*ScanResponse, error) {
 	a.saveScanDB(devs)
 	a.saveHistory(ips)
 
+	if gateway == "" {
+		gateway = base
+	}
 	return &ScanResponse{
-		Network: prefix + ".0/24",
+		Network: networkCIDR,
 		Gateway: gateway,
 		ScanMs:  time.Since(t0).Milliseconds(),
 		Devices: devs,

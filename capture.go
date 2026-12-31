@@ -57,6 +57,8 @@ type CapPacket struct {
 	OrigLen int     `json:"orig_len,omitempty"`
 	Src     string  `json:"src"`
 	Dst     string  `json:"dst"`
+	RawSrc  string  `json:"raw_src,omitempty"`
+	RawDst  string  `json:"raw_dst,omitempty"`
 	SPort   int     `json:"sp"`
 	DPort   int     `json:"dp"`
 	Proto   string  `json:"proto"`
@@ -193,7 +195,8 @@ func (m *capMgr) Start(ifName string, promisc bool, bpf string) error {
 	m.iface = ifName
 	m.engine = engine
 	m.bpf = bpf
-	m.promisc = promisc
+	// O motor NDIS ETW não alterna a NIC para modo promíscuo via flag.
+	m.promisc = promisc && engine != "ndis_etw"
 	m.errMsg = ""
 	m.start = time.Now()
 	m.gen++
@@ -227,6 +230,7 @@ func (m *capMgr) Stop() {
 }
 
 func (m *capMgr) Clear() uint64 {
+	resetTraffic()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pkts = nil
@@ -287,14 +291,18 @@ func (m *capMgr) loop(src capSource, link int, filterFn func(*dissected, int) bo
 		d := dissect(data, link)
 
 		// Aprende mapeamentos IPv6/MAC -> IPv4 e resolve para exibição e contagem de tráfego.
-		// Os bytes brutos (data) permanecem intactos para Detail() e exportação .pcap.
+		// Preserva rawSrc/rawDst para filtros e mantém bytes brutos intactos para Detail()/.pcap.
+		d.rawSrc, d.rawDst = d.src, d.dst
 		ip4m.Observe(d)
 		dispSrc := ip4m.Resolve(d.src, d.ethSrc)
 		dispDst := ip4m.Resolve(d.dst, d.ethDst)
+		var rawSrcOut, rawDstOut string
 		if dispSrc != d.src {
+			rawSrcOut = d.src
 			d.src = dispSrc
 		}
 		if dispDst != d.dst {
+			rawDstOut = d.dst
 			d.dst = dispDst
 		}
 
@@ -379,6 +387,8 @@ func (m *capMgr) loop(src capSource, link int, filterFn func(*dissected, int) bo
 			OrigLen: origLen,
 			Src:     d.src,
 			Dst:     d.dst,
+			RawSrc:  rawSrcOut,
+			RawDst:  rawDstOut,
 			SPort:   d.sp,
 			DPort:   d.dp,
 			Proto:   d.proto,
@@ -412,8 +422,26 @@ func (m *capMgr) Poll(since int) map[string]any {
 		}
 	}
 
+	resolved := ip4m.SnapshotResolved()
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if len(resolved) > 0 {
+		for _, p := range m.pkts {
+			if v4, ok := resolved[p.Src]; ok && v4 != "" {
+				if p.RawSrc == "" {
+					p.RawSrc = p.Src
+				}
+				p.Src = v4
+			}
+			if v4, ok := resolved[p.Dst]; ok && v4 != "" {
+				if p.RawDst == "" {
+					p.RawDst = p.Dst
+				}
+				p.Dst = v4
+			}
+		}
+	}
 	start := since + 1 - m.base
 	if start < 0 {
 		start = 0
@@ -427,7 +455,7 @@ func (m *capMgr) Poll(since int) map[string]any {
 	if !m.hasLink {
 		link = linkEthernet
 	}
-	return map[string]any{
+	res := map[string]any{
 		"running":        m.running,
 		"gen":            m.gen,
 		"error":          m.errMsg,
@@ -442,6 +470,10 @@ func (m *capMgr) Poll(since int) map[string]any {
 		"link":           link,
 		"packets":        out,
 	}
+	if len(resolved) > 0 {
+		res["resolved"] = resolved
+	}
+	return res
 }
 
 func (m *capMgr) Detail(id int) (map[string]any, error) {
@@ -562,14 +594,15 @@ func buildIfaceList() (ifaces []CapIface, priv bool, hint string) {
 			if ipDesc == "" {
 				ipDesc = "sem IP"
 			}
-			if etwAvailable() {
+			// ndiscap.sys (ETW) não captura a interface software de loopback do Windows.
+			if etwAvailable() && !isLoop {
 				ifaces = append(ifaces, CapIface{
 					Name:     "etw:" + ifc.Name,
 					Label:    fmt.Sprintf("%s [NDIS Nativo L2] — %s", ifc.Name, ipDesc),
 					Engine:   "ndis_etw",
 					MAC:      ifc.HardwareAddr.String(),
 					IPs:      ips,
-					Loopback: isLoop,
+					Loopback: false,
 				})
 			}
 			if !isLoop && hasV4 {

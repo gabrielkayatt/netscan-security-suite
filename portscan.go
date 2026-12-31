@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -89,10 +90,11 @@ func parsePorts(spec string) ([]portInfo, error) {
 }
 
 type scanOpts struct {
+	Ctx     context.Context
 	Workers int
 	Timeout time.Duration
-	Done    *atomic.Int64                // portas já testadas (progresso)
-	Stop    *atomic.Bool                 // cancelamento
+	Done    *atomic.Int64                 // portas já testadas (progresso)
+	Stop    *atomic.Bool                  // cancelamento
 	OnOpen  func(ip string, d PortDetail) // chamado a cada porta aberta
 }
 
@@ -115,15 +117,23 @@ func scanPortsEx(ips []string, ports []portInfo, o scanOpts) map[string][]PortDe
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 
+	baseCtx := o.Ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	var dialer net.Dialer
+
 	for i := 0; i < o.Workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for j := range jobs {
-				if o.Stop != nil && o.Stop.Load() {
+				if (o.Stop != nil && o.Stop.Load()) || baseCtx.Err() != nil {
 					continue
 				}
-				c, err := net.DialTimeout("tcp", net.JoinHostPort(j.ip, strconv.Itoa(j.p.Port)), o.Timeout)
+				callCtx, cancel := context.WithTimeout(baseCtx, o.Timeout)
+				c, err := dialer.DialContext(callCtx, "tcp", net.JoinHostPort(j.ip, strconv.Itoa(j.p.Port)))
+				cancel()
 				if o.Done != nil {
 					o.Done.Add(1)
 				}
@@ -157,10 +167,14 @@ func scanPortsEx(ips []string, ports []portInfo, o scanOpts) map[string][]PortDe
 feed:
 	for _, ip := range ips {
 		for _, p := range ports {
-			if o.Stop != nil && o.Stop.Load() {
+			if (o.Stop != nil && o.Stop.Load()) || baseCtx.Err() != nil {
 				break feed
 			}
-			jobs <- job{ip, p}
+			select {
+			case jobs <- job{ip, p}:
+			case <-baseCtx.Done():
+				break feed
+			}
 		}
 	}
 	close(jobs)
@@ -182,6 +196,7 @@ type portScanJob struct {
 	total   int64
 	done    atomic.Int64
 	stop    atomic.Bool
+	cancel  context.CancelFunc
 	running bool
 	stopped bool
 	started time.Time
@@ -215,17 +230,20 @@ func (j *portScanJob) Start(ip, spec string, timeoutMs int) error {
 		j.mu.Unlock()
 		return errors.New("Já existe um scan de portas em andamento.")
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	j.running, j.stopped = true, false
 	j.ip, j.spec, j.total = v4.String(), spec, int64(len(ports))
 	j.done.Store(0)
 	j.stop.Store(false)
+	j.cancel = cancel
 	j.open, j.started, j.elapsed = nil, time.Now(), 0
 	target := j.ip
 	j.mu.Unlock()
 
 	go func() {
+		defer cancel()
 		scanPortsEx([]string{target}, ports, scanOpts{
-			Workers: 500, Timeout: time.Duration(timeoutMs) * time.Millisecond,
+			Ctx: ctx, Workers: 500, Timeout: time.Duration(timeoutMs) * time.Millisecond,
 			Done: &j.done, Stop: &j.stop,
 			OnOpen: func(_ string, d PortDetail) {
 				j.mu.Lock()
@@ -236,6 +254,7 @@ func (j *portScanJob) Start(ip, spec string, timeoutMs int) error {
 		j.mu.Lock()
 		j.running = false
 		j.stopped = j.stop.Load()
+		j.cancel = nil
 		j.elapsed = time.Since(j.started).Milliseconds()
 		j.mu.Unlock()
 	}()
@@ -285,6 +304,11 @@ func (a *App) handlePortScan(w http.ResponseWriter, r *http.Request, action stri
 			return
 		}
 		psJob.stop.Store(true)
+		psJob.mu.Lock()
+		if psJob.cancel != nil {
+			psJob.cancel()
+		}
+		psJob.mu.Unlock()
 		writeJSON(w, map[string]bool{"success": true})
 	case "portscan_status":
 		writeJSON(w, psJob.Status())

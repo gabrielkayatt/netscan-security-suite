@@ -78,4 +78,28 @@ func TestCompileCapFilter(t *testing.T) {
 			t.Fatalf("expected error for invalid filter %q", expr)
 		}
 	}
+
+	// Bug #19: port > N sem src/dst deve casar porta de ORIGEM também.
+	fnHighPort, err := compileCapFilter("port > 45000")
+	if err != nil {
+		t.Fatalf("compile port > 45000 failed: %v", err)
+	}
+	if !fnHighPort(dnsPkt, 74) {
+		t.Fatalf("expected port > 45000 to match dnsPkt src port 55000")
+	}
+
+	// Bug #20: filtro pelo IPv6 original (rawSrc) deve casar mesmo após resolução para IPv4.
+	resolvedPkt := &dissected{
+		src:    "192.168.15.4",
+		rawSrc: "2804:7f0:d89a:5881::1",
+		dst:    "140.82.121.6",
+		chain:  []string{"eth", "ipv6", "tcp"},
+	}
+	fnV6, err := compileCapFilter("host 2804:7f0:d89a:5881::1")
+	if err != nil {
+		t.Fatalf("compile host ipv6 failed: %v", err)
+	}
+	if !fnV6(resolvedPkt, 100) {
+		t.Fatalf("expected host ipv6 to match rawSrc after IPv4 resolution")
+	}
 }

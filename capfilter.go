@@ -343,13 +343,15 @@ func (p *cfParser) parsePrimary() (cfFunc, error) {
 			return nil, err
 		}
 		return func(d *dissected, _ int) bool {
+			hitSrc := match(d.src) || (d.rawSrc != "" && match(d.rawSrc))
+			hitDst := match(d.dst) || (d.rawDst != "" && match(d.rawDst))
 			if dir == "src" {
-				return match(d.src)
+				return hitSrc
 			}
 			if dir == "dst" {
-				return match(d.dst)
+				return hitDst
 			}
-			return match(d.src) || match(d.dst)
+			return hitSrc || hitDst
 		}, nil
 
 	case "port":
@@ -436,14 +438,16 @@ func cfCompileCmp(field, op, val string) (cfFunc, error) {
 		}
 		eq := op == "=="
 		return func(d *dissected, _ int) bool {
+			hitSrc := match(d.src) || (d.rawSrc != "" && match(d.rawSrc))
+			hitDst := match(d.dst) || (d.rawDst != "" && match(d.rawDst))
 			var hit bool
 			switch {
 			case strings.HasSuffix(field, ".src"):
-				hit = match(d.src)
+				hit = hitSrc
 			case strings.HasSuffix(field, ".dst"):
-				hit = match(d.dst)
+				hit = hitDst
 			default:
-				hit = match(d.src) || match(d.dst)
+				hit = hitSrc || hitDst
 			}
 			return hit == eq
 		}, nil
@@ -480,9 +484,12 @@ func cfCompileCmp(field, op, val string) (cfFunc, error) {
 				return hit
 			}
 			if isSrc {
-				return cfNumCmp(d.sp, op, portNum)
+				return d.sp > 0 && cfNumCmp(d.sp, op, portNum)
 			}
-			return cfNumCmp(d.dp, op, portNum)
+			if isDst {
+				return d.dp > 0 && cfNumCmp(d.dp, op, portNum)
+			}
+			return (d.sp > 0 && cfNumCmp(d.sp, op, portNum)) || (d.dp > 0 && cfNumCmp(d.dp, op, portNum))
 		}, nil
 
 	case "len", "length", "frame.len", "frame.length":

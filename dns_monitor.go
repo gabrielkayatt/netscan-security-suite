@@ -9,12 +9,18 @@ import (
 	"time"
 )
 
+const (
+	maxDNSEntries     = 20000
+	maxDNSProxyInMenu = 64
+)
+
 type SiteVisit struct {
 	IP        string `json:"ip"`
 	Domain    string `json:"domain"`
 	FirstSeen string `json:"first_seen"`
 	LastSeen  string `json:"last_seen"`
 	Count     int    `json:"count"`
+	pending   int    // delta ainda não persistido no SQLite
 }
 
 type SiteLogResponse struct {
@@ -26,14 +32,39 @@ type SiteLogResponse struct {
 var (
 	dnsMu       sync.Mutex
 	dnsMap      = map[string]map[string]*SiteVisit{} // ip -> domain -> visit
+	dnsTotal    int
 	dnsOn       bool
 	dnsErrMsg   string
 	dnsOnce     sync.Once
+	dnsConn     *net.UDPConn
+	dnsStopCh   = make(chan struct{})
+	dnsStopOnce sync.Once
 	dnsUpstream = "1.1.1.1:53"
 	flushMu     sync.Mutex // serializa flush e limpeza para um apagar não ser "ressuscitado" pelo flush
 )
 
-func startDNSMonitor(a *App) { dnsOnce.Do(func() { go runDNSProxy(a) }) }
+func startDNSMonitor(a *App) {
+	dnsOnce.Do(func() {
+		// O flush periódico roda SEMPRE (mesmo se a porta 53/UDP falhar), pois a
+		// captura de pacotes (Wireshark) também alimenta recordQuery().
+		go flushDNSLoop(a)
+		go runDNSProxy(a)
+	})
+}
+
+func stopDNSMonitor() {
+	dnsStopOnce.Do(func() {
+		close(dnsStopCh)
+		dnsMu.Lock()
+		c := dnsConn
+		dnsConn = nil
+		dnsOn = false
+		dnsMu.Unlock()
+		if c != nil {
+			_ = c.Close()
+		}
+	})
+}
 
 func setDNSStatus(on bool, errMsg string) {
 	dnsMu.Lock()
@@ -42,6 +73,8 @@ func setDNSStatus(on bool, errMsg string) {
 }
 
 func recordQuery(ip, domain string) {
+	domain = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(domain, ".")))
+	ip = strings.TrimSpace(ip)
 	if domain == "" || ip == "" {
 		return
 	}
@@ -50,16 +83,52 @@ func recordQuery(ip, domain string) {
 	defer dnsMu.Unlock()
 	byDomain := dnsMap[ip]
 	if byDomain == nil {
+		if dnsTotal >= maxDNSEntries {
+			evictFlushedDNSEntriesLocked()
+			if dnsTotal >= maxDNSEntries {
+				return
+			}
+		}
 		byDomain = map[string]*SiteVisit{}
 		dnsMap[ip] = byDomain
 	}
 	v := byDomain[domain]
 	if v == nil {
+		if dnsTotal >= maxDNSEntries {
+			evictFlushedDNSEntriesLocked()
+			if dnsTotal >= maxDNSEntries {
+				return
+			}
+		}
 		v = &SiteVisit{IP: ip, Domain: domain, FirstSeen: now}
 		byDomain[domain] = v
+		dnsTotal++
 	}
 	v.LastSeen = now
 	v.Count++
+	v.pending++
+}
+
+func evictFlushedDNSEntriesLocked() {
+	removed := 0
+	for ip, byDomain := range dnsMap {
+		for dom, v := range byDomain {
+			if v.pending == 0 {
+				delete(byDomain, dom)
+				dnsTotal--
+				removed++
+				if removed >= 2000 {
+					if len(byDomain) == 0 {
+						delete(dnsMap, ip)
+					}
+					return
+				}
+			}
+		}
+		if len(byDomain) == 0 {
+			delete(dnsMap, ip)
+		}
+	}
 }
 
 // Lê só o nome do domínio perguntado no cabeçalho DNS (não interpreta o resto do pacote).
@@ -101,12 +170,14 @@ func runDNSProxy(a *App) {
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: 53, IP: net.IPv4zero})
 	if err != nil {
 		setDNSStatus(false, "Não foi possível abrir a porta 53/UDP: "+err.Error()+
-			". Verifique se outro serviço (ex.: um resolver local, VPN ou o 'Cliente DNS' do Windows) já está usando a porta, "+
-			"e execute como Administrador/root.")
+			". As consultas DNS capturadas pela aba Wireshark continuam sendo registadas automaticamente. "+
+			"Para usar este PC como servidor DNS, libere a porta 53 e execute como Administrador/root.")
 		return
 	}
+	dnsMu.Lock()
+	dnsConn = conn
+	dnsMu.Unlock()
 	setDNSStatus(true, "")
-	go flushDNSLoop(a)
 
 	up, err := net.ResolveUDPAddr("udp", dnsUpstream)
 	if err != nil {
@@ -114,11 +185,17 @@ func runDNSProxy(a *App) {
 		return
 	}
 
+	sem := make(chan struct{}, maxDNSProxyInMenu)
 	buf := make([]byte, 1500)
 	for {
 		n, src, err := conn.ReadFromUDP(buf)
 		if err != nil {
-			continue
+			select {
+			case <-dnsStopCh:
+				return
+			default:
+				continue
+			}
 		}
 		msg := make([]byte, n)
 		copy(msg, buf[:n])
@@ -126,7 +203,15 @@ func runDNSProxy(a *App) {
 		if domain, ok := parseDNSQuestion(msg); ok {
 			recordQuery(src.IP.String(), domain)
 		}
-		go proxyToUpstream(conn, src, up, msg)
+		select {
+		case sem <- struct{}{}:
+			go func() {
+				defer func() { <-sem }()
+				proxyToUpstream(conn, src, up, msg)
+			}()
+		default:
+			// Descarta excesso sob flood sem explodir goroutines.
+		}
 	}
 }
 
@@ -161,14 +246,19 @@ CREATE TABLE IF NOT EXISTS site_visits (
 func flushDNSLoop(a *App) {
 	t := time.NewTicker(10 * time.Second)
 	defer t.Stop()
-	for range t.C {
-		flushDNS(a)
+	for {
+		select {
+		case <-dnsStopCh:
+			return
+		case <-t.C:
+			flushDNS(a)
+		}
 	}
 }
 
 type dnsRow struct {
 	ip, domain, first, last string
-	count                   int
+	delta                   int
 }
 
 func flushDNS(a *App) {
@@ -178,7 +268,9 @@ func flushDNS(a *App) {
 	var rows []dnsRow
 	for ip, byDomain := range dnsMap {
 		for domain, v := range byDomain {
-			rows = append(rows, dnsRow{ip, domain, v.FirstSeen, v.LastSeen, v.Count})
+			if v.pending > 0 {
+				rows = append(rows, dnsRow{ip, domain, v.FirstSeen, v.LastSeen, v.pending})
+			}
 		}
 	}
 	dnsMu.Unlock()
@@ -199,11 +291,27 @@ func flushDNS(a *App) {
 		return
 	}
 	for _, r := range rows {
+		// Soma o delta ao count existente no SQLite (não perde histórico ao reiniciar!).
 		_, _ = tx.Exec(`INSERT INTO site_visits (ip, domain, first_seen, last_seen, count) VALUES (?,?,?,?,?)
-			ON CONFLICT(ip, domain) DO UPDATE SET last_seen=excluded.last_seen, count=excluded.count`,
-			r.ip, r.domain, r.first, r.last, r.count)
+			ON CONFLICT(ip, domain) DO UPDATE SET last_seen=excluded.last_seen, count = site_visits.count + excluded.count`,
+			r.ip, r.domain, r.first, r.last, r.delta)
 	}
-	_ = tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return
+	}
+
+	dnsMu.Lock()
+	for _, r := range rows {
+		if byDomain := dnsMap[r.ip]; byDomain != nil {
+			if v := byDomain[r.domain]; v != nil {
+				v.pending -= r.delta
+				if v.pending < 0 {
+					v.pending = 0
+				}
+			}
+		}
+	}
+	dnsMu.Unlock()
 }
 
 func (a *App) siteLog(ip, room string) SiteLogResponse {
@@ -259,7 +367,7 @@ func (a *App) siteLog(ip, room string) SiteLogResponse {
 	dnsMu.Lock()
 	on, em := dnsOn, dnsErrMsg
 	dnsMu.Unlock()
-	return SiteLogResponse{Sites: out, Monitoring: on, Error: em}
+	return SiteLogResponse{Sites: out, Monitoring: on || cm.IsRunning(), Error: em}
 }
 
-var _ = sql.ErrNoRows // mantém import usado mesmo se a consulta acima mudar
+var _ = sql.ErrNoRows
